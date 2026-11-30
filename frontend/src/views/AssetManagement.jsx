@@ -39,6 +39,7 @@ export default function AssetManagement() {
   const [logs, setLogs] = useState([]);
   const [logsLoading, setLogsLoading] = useState(false);
   const [filterLogType, setFilterLogType] = useState('');
+  const [filterLogSearch, setFilterLogSearch] = useState('');
 
   // By-Branch Explorer State (independent of List tab filters)
   const [selectedBranchId, setSelectedBranchId] = useState('');
@@ -70,11 +71,16 @@ export default function AssetManagement() {
   const [showMutateModal, setShowMutateModal] = useState(false);
   const [showServiceModal, setShowServiceModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
+  const [editPhotos, setEditPhotos] = useState([]);
+  const [editReason, setEditReason] = useState('');
+  const [showAssetHistoryModal, setShowAssetHistoryModal] = useState(false);
+  const [assetHistoryData, setAssetHistoryData] = useState(null);
+  const [assetHistoryLoading, setAssetHistoryLoading] = useState(false);
   const [selectedAsset, setSelectedAsset] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
-    const anyModal = showAddModal || showReplaceModal || showMutateModal || showServiceModal || showEditModal;
+    const anyModal = showAddModal || showReplaceModal || showMutateModal || showServiceModal || showEditModal || showAssetHistoryModal;
     if (!anyModal) return;
     const onKeyDown = (e) => {
       if (e.key === 'Escape' && !isSubmitting) {
@@ -83,11 +89,12 @@ export default function AssetManagement() {
         setShowMutateModal(false);
         setShowServiceModal(false);
         setShowEditModal(false);
+        setShowAssetHistoryModal(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showAddModal, showReplaceModal, showMutateModal, showServiceModal, showEditModal, isSubmitting]);
+  }, [showAddModal, showReplaceModal, showMutateModal, showServiceModal, showEditModal, showAssetHistoryModal, isSubmitting]);
 
   // Add Asset Form
   const [addForm, setAddForm] = useState({
@@ -203,8 +210,9 @@ export default function AssetManagement() {
   const fetchLogs = useCallback(async () => {
     setLogsLoading(true);
     try {
-      const params = {};
+      const params = { limit: 150 };
       if (filterLogType) params.log_type = filterLogType;
+      if (filterLogSearch.trim()) params.search = filterLogSearch.trim();
       const res = await assetApi.getLogs(params);
       if (res.success) setLogs(res.data || []);
     } catch (err) {
@@ -212,7 +220,23 @@ export default function AssetManagement() {
     } finally {
       setLogsLoading(false);
     }
-  }, [filterLogType]);
+  }, [filterLogType, filterLogSearch]);
+
+  const openAssetHistory = async (asset) => {
+    setShowAssetHistoryModal(true);
+    setAssetHistoryLoading(true);
+    setAssetHistoryData({ ...asset, logs: [] });
+    try {
+      const res = await assetApi.getById(asset.id);
+      if (res.success && res.data) {
+        setAssetHistoryData(res.data);
+      }
+    } catch (err) {
+      console.error('Error loading asset history:', err);
+    } finally {
+      setAssetHistoryLoading(false);
+    }
+  };
 
   // Fetch By-Branch Explorer Assets independently
   const fetchBranchAssets = useCallback(async (bId) => {
@@ -377,25 +401,40 @@ export default function AssetManagement() {
     e.preventDefault();
     if (!selectedAsset) return;
     const trimmedName = (selectedAsset.name || '').trim();
-    if (!trimmedName) {
-      alert('Nama aset wajib diisi.');
+    if (!trimmedName || !selectedAsset.branch_id || !selectedAsset.category) {
+      alert('Nama aset, cabang, dan kategori wajib diisi.');
       return;
     }
 
     setIsSubmitting(true);
     try {
-      const payload = {
-        name: trimmedName,
-        condition: selectedAsset.condition,
-        status: selectedAsset.status,
-        notes: selectedAsset.notes || '',
-      };
-      const res = await assetApi.update(selectedAsset.id, payload);
+      const formData = new FormData();
+      formData.append('name', trimmedName);
+      formData.append('asset_code', (selectedAsset.asset_code || '').trim());
+      formData.append('branch_id', String(selectedAsset.branch_id));
+      formData.append('category', selectedAsset.category);
+      formData.append('purchase_date', selectedAsset.purchase_date || '');
+      formData.append('purchase_cost', selectedAsset.purchase_cost !== '' && selectedAsset.purchase_cost !== null && selectedAsset.purchase_cost !== undefined ? String(selectedAsset.purchase_cost) : '0');
+      formData.append('condition', selectedAsset.condition || 'Baik');
+      formData.append('status', selectedAsset.status || 'Aktif');
+      formData.append('brand', selectedAsset.brand || '');
+      formData.append('serial_number', selectedAsset.serial_number || '');
+      formData.append('vendor_supplier', selectedAsset.vendor_supplier || '');
+      formData.append('notes', selectedAsset.notes || '');
+      if (editReason.trim()) {
+        formData.append('edit_reason', editReason.trim());
+      }
+      editPhotos.forEach((f) => formData.append('photos', f));
+
+      const res = await assetApi.update(selectedAsset.id, formData);
       showToast(res.message || 'Aset berhasil diperbarui!');
       setShowEditModal(false);
       setSelectedAsset(null);
+      setEditPhotos([]);
+      setEditReason('');
       fetchAssets();
       fetchStats();
+      if (activeTab === 'logs') fetchLogs();
       if (activeTab === 'by-branch' && selectedBranchId) fetchBranchAssets(selectedBranchId);
     } catch (err) {
       alert(err.message || 'Gagal memperbarui aset.');
@@ -938,11 +977,35 @@ export default function AssetManagement() {
                         </button>
                       )}
 
+                      {/* Riwayat Log Aset */}
+                      <button
+                        type="button"
+                        onClick={() => openAssetHistory(asset)}
+                        style={{
+                          background: 'rgba(139, 92, 246, 0.12)',
+                          border: '1px solid rgba(139, 92, 246, 0.28)',
+                          color: 'var(--color-primary)',
+                          padding: '6px 10px',
+                          borderRadius: '8px',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px'
+                        }}
+                        title="Lihat Riwayat Aktivitas Aset Ini"
+                      >
+                        <span>📋</span> Log
+                      </button>
+
                       {/* Edit */}
                       <button
                         type="button"
                         onClick={() => {
                           setSelectedAsset({ ...asset });
+                          setEditPhotos([]);
+                          setEditReason('');
                           setShowEditModal(true);
                         }}
                         style={{
@@ -1031,12 +1094,30 @@ export default function AssetManagement() {
                 fontSize: '13px'
               }}
             >
-              <option value="">Semua Jenis Transaksi</option>
-              <option value="Penggantian">Penggantian Aset</option>
+              <option value="">Semua Jenis Aktivitas</option>
               <option value="Penambahan">Penambahan Aset Baru</option>
+              <option value="Edit Aset">Edit Data Aset</option>
               <option value="Mutasi Cabang">Mutasi Cabang</option>
               <option value="Perbaikan/Servis">Perbaikan / Servis</option>
+              <option value="Penggantian">Penggantian Aset</option>
             </select>
+
+            <input
+              type="text"
+              value={filterLogSearch}
+              onChange={(e) => setFilterLogSearch(e.target.value)}
+              placeholder="Cari nama aset, kode, petugas, atau catatan..."
+              style={{
+                flex: 1,
+                minWidth: '200px',
+                background: 'var(--bg-secondary)',
+                border: '1px solid var(--border-color)',
+                color: 'var(--text-primary)',
+                padding: '8px 12px',
+                borderRadius: '8px',
+                fontSize: '13px'
+              }}
+            />
 
             <div style={{ marginLeft: 'auto', fontSize: '12px', color: 'var(--text-muted)' }}>
               Total: <strong>{logs.length}</strong> Aktivitas Tercatat
@@ -1047,7 +1128,7 @@ export default function AssetManagement() {
             <div style={{ textAlign: 'center', padding: '40px', color: 'var(--text-muted)' }}>Memuat riwayat aset...</div>
           ) : logs.length === 0 ? (
             <div className="card" style={{ textAlign: 'center', padding: '40px', color: 'var(--text-muted)' }}>
-              Belum ada riwayat penggantian atau mutasi aset.
+              Belum ada riwayat aktivitas aset.
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
@@ -1057,7 +1138,8 @@ export default function AssetManagement() {
                   borderLeft: `4px solid ${
                     log.log_type === 'Penggantian' ? '#f59e0b' :
                     log.log_type === 'Penambahan' ? '#10b981' :
-                    log.log_type === 'Mutasi Cabang' ? '#3b82f6' : '#8b5cf6'
+                    log.log_type === 'Mutasi Cabang' ? '#3b82f6' :
+                    log.log_type === 'Edit Aset' ? '#06b6d4' : '#8b5cf6'
                   }`
                 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '8px' }}>
@@ -1071,11 +1153,13 @@ export default function AssetManagement() {
                           background:
                             log.log_type === 'Penggantian' ? 'var(--color-warning-bg)' :
                             log.log_type === 'Penambahan' ? 'var(--color-success-bg)' :
-                            log.log_type === 'Mutasi Cabang' ? 'var(--color-info-bg)' : 'rgba(139, 92, 246, 0.16)',
+                            log.log_type === 'Mutasi Cabang' ? 'var(--color-info-bg)' :
+                            log.log_type === 'Edit Aset' ? 'rgba(6, 182, 212, 0.16)' : 'rgba(139, 92, 246, 0.16)',
                           color:
                             log.log_type === 'Penggantian' ? 'var(--color-warning)' :
                             log.log_type === 'Penambahan' ? 'var(--color-success)' :
-                            log.log_type === 'Mutasi Cabang' ? 'var(--color-info)' : 'var(--color-primary)'
+                            log.log_type === 'Mutasi Cabang' ? 'var(--color-info)' :
+                            log.log_type === 'Edit Aset' ? '#06b6d4' : 'var(--color-primary)'
                         }}>
                           {log.log_type}
                         </span>
@@ -1085,7 +1169,7 @@ export default function AssetManagement() {
                         </span>
 
                         <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                          📅 {log.log_date}
+                          📅 {log.log_date} {log.created_at ? `· ${new Date(log.created_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}` : ''}
                         </span>
                       </div>
 
@@ -1104,11 +1188,11 @@ export default function AssetManagement() {
                       )}
 
                       <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '4px' }}>
-                        Alasan / Catatan: {log.reason} {log.notes ? `• ${log.notes}` : ''}
+                        {log.reason}{log.notes ? ` • ${log.notes}` : ''}
                       </div>
 
-                      <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
-                        Petugas: <strong>{log.performed_by}</strong>
+                      <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '4px' }}>
+                        👤 Dilakukan oleh: <strong style={{ color: 'var(--text-primary)' }}>{log.performed_by || 'System'}</strong>
                       </div>
                     </div>
                   </div>
@@ -1705,7 +1789,7 @@ export default function AssetManagement() {
       )}
 
       {/* ─────────────────────────────────────────────────────────────
-          MODAL: EDIT ASET
+          MODAL: EDIT ASET (LENGKAP SEPERTI PENAMBAHAN ITEM BARU)
       ─────────────────────────────────────────────────────────────── */}
       {showEditModal && selectedAsset && createPortal(
         <div
@@ -1718,33 +1802,95 @@ export default function AssetManagement() {
         >
           <div
             className="card"
-            style={{ width: '100%', maxWidth: '500px', maxHeight: '90vh', overflowY: 'auto', background: 'var(--bg-surface-opaque)' }}
+            style={{ width: '100%', maxWidth: '620px', maxHeight: '90vh', overflowY: 'auto', background: 'var(--bg-surface-opaque)' }}
             onClick={(e) => e.stopPropagation()}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-              <h2 style={{ fontSize: '16px', fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}>
-                ✏️ Edit Informasi Aset
+              <h2 style={{ fontSize: '18px', fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}>
+                ✏️ Edit Informasi Aset ({selectedAsset.asset_code})
               </h2>
               <button type="button" disabled={isSubmitting} onClick={() => setShowEditModal(false)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', fontSize: '18px', cursor: 'pointer' }}>✕</button>
             </div>
 
             <form onSubmit={handleEditSubmit}>
-              <div style={{ marginBottom: '12px' }}>
-                <label style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Nama Aset *</label>
-                <input
-                  type="text"
-                  required
-                  value={selectedAsset.name}
-                  onChange={(e) => setSelectedAsset({ ...selectedAsset, name: e.target.value })}
-                  style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', color: 'var(--text-primary)' }}
-                />
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px', marginBottom: '12px' }}>
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Nama Aset *</label>
+                  <input
+                    type="text"
+                    required
+                    value={selectedAsset.name || ''}
+                    onChange={(e) => setSelectedAsset({ ...selectedAsset, name: e.target.value })}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', color: 'var(--text-primary)' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Kode Aset</label>
+                  <input
+                    type="text"
+                    value={selectedAsset.asset_code || ''}
+                    onChange={(e) => setSelectedAsset({ ...selectedAsset, asset_code: e.target.value })}
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', color: 'var(--text-primary)' }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px', marginBottom: '12px' }}>
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Cabang Outlet *</label>
+                  <select
+                    required
+                    value={selectedAsset.branch_id || ''}
+                    onChange={(e) => setSelectedAsset({ ...selectedAsset, branch_id: e.target.value })}
+                    style={{ width: '100%', padding: '8px', borderRadius: '8px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', color: 'var(--text-primary)' }}
+                  >
+                    <option value="">-- Pilih Cabang --</option>
+                    {branches.map(b => (
+                      <option key={b.id} value={b.id}>{b.name} ({b.code})</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Kategori Aset *</label>
+                  <select
+                    required
+                    value={selectedAsset.category || ''}
+                    onChange={(e) => setSelectedAsset({ ...selectedAsset, category: e.target.value })}
+                    style={{ width: '100%', padding: '8px', borderRadius: '8px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', color: 'var(--text-primary)' }}
+                  >
+                    {withCurrentOption(categoriesList, selectedAsset.category).map(c => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '10px', marginBottom: '12px' }}>
                 <div>
+                  <label style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Tanggal Perolehan</label>
+                  <input
+                    type="date"
+                    value={selectedAsset.purchase_date || ''}
+                    onChange={(e) => setSelectedAsset({ ...selectedAsset, purchase_date: e.target.value })}
+                    style={{ width: '100%', padding: '8px', borderRadius: '8px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', color: 'var(--text-primary)' }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Harga / Biaya Beli (Rp)</label>
+                  <input
+                    type="number"
+                    value={selectedAsset.purchase_cost ?? ''}
+                    onChange={(e) => setSelectedAsset({ ...selectedAsset, purchase_cost: e.target.value })}
+                    style={{ width: '100%', padding: '8px', borderRadius: '8px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', color: 'var(--text-primary)' }}
+                  />
+                </div>
+
+                <div>
                   <label style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Kondisi</label>
                   <select
-                    value={selectedAsset.condition}
+                    value={selectedAsset.condition || 'Baik'}
                     onChange={(e) => setSelectedAsset({ ...selectedAsset, condition: e.target.value })}
                     style={{ width: '100%', padding: '8px', borderRadius: '8px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', color: 'var(--text-primary)' }}
                   >
@@ -1757,7 +1903,7 @@ export default function AssetManagement() {
                 <div>
                   <label style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Status</label>
                   <select
-                    value={selectedAsset.status}
+                    value={selectedAsset.status || 'Aktif'}
                     onChange={(e) => setSelectedAsset({ ...selectedAsset, status: e.target.value })}
                     style={{ width: '100%', padding: '8px', borderRadius: '8px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', color: 'var(--text-primary)' }}
                   >
@@ -1768,13 +1914,83 @@ export default function AssetManagement() {
                 </div>
               </div>
 
-              <div style={{ marginBottom: '14px' }}>
-                <label style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Catatan</label>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px', marginBottom: '12px' }}>
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Merk / Brand</label>
+                  <input
+                    type="text"
+                    value={selectedAsset.brand || ''}
+                    onChange={(e) => setSelectedAsset({ ...selectedAsset, brand: e.target.value })}
+                    placeholder="Contoh: Xiaomi, Sharp, Krisbow"
+                    style={{ width: '100%', padding: '8px', borderRadius: '8px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', color: 'var(--text-primary)' }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Serial Number / IMEI</label>
+                  <input
+                    type="text"
+                    value={selectedAsset.serial_number || ''}
+                    onChange={(e) => setSelectedAsset({ ...selectedAsset, serial_number: e.target.value })}
+                    placeholder="No seri perangkat"
+                    style={{ width: '100%', padding: '8px', borderRadius: '8px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', color: 'var(--text-primary)' }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Vendor / Supplier</label>
+                  <input
+                    type="text"
+                    value={selectedAsset.vendor_supplier || ''}
+                    onChange={(e) => setSelectedAsset({ ...selectedAsset, vendor_supplier: e.target.value })}
+                    placeholder="Toko / vendor pembelian"
+                    style={{ width: '100%', padding: '8px', borderRadius: '8px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', color: 'var(--text-primary)' }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ marginBottom: '12px' }}>
+                <label style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Catatan / Keterangan Spesifikasi</label>
                 <textarea
                   rows="2"
                   value={selectedAsset.notes || ''}
                   onChange={(e) => setSelectedAsset({ ...selectedAsset, notes: e.target.value })}
+                  placeholder="Catatan garansi, toko pembelian, kelengkapan..."
                   style={{ width: '100%', padding: '8px', borderRadius: '8px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', color: 'var(--text-primary)' }}
+                />
+              </div>
+
+              <div style={{ marginBottom: '12px' }}>
+                <label style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>
+                  📸 Tambah Foto Baru (Opsional)
+                </label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  onChange={(e) => {
+                    if (e.target.files) setEditPhotos(Array.from(e.target.files));
+                    e.target.value = '';
+                  }}
+                  style={{ width: '100%', padding: '8px', borderRadius: '8px', background: 'var(--bg-secondary)', border: '1px dashed var(--border-color)', color: 'var(--text-primary)', fontSize: '12px' }}
+                />
+                {editPhotos.length > 0 && (
+                  <div style={{ fontSize: '11px', color: 'var(--color-success)', marginTop: '4px' }}>
+                    ✓ {editPhotos.length} foto tambahan siap diunggah
+                  </div>
+                )}
+              </div>
+
+              <div style={{ marginBottom: '16px' }}>
+                <label style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>
+                  Alasan Perubahan (Tercatat di Log Aktivitas)
+                </label>
+                <input
+                  type="text"
+                  value={editReason}
+                  onChange={(e) => setEditReason(e.target.value)}
+                  placeholder="Contoh: Koreksi harga beli / update serial number"
+                  style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', color: 'var(--text-primary)' }}
                 />
               </div>
 
@@ -1787,6 +2003,86 @@ export default function AssetManagement() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* ─────────────────────────────────────────────────────────────
+          MODAL: RIWAYAT LOG AKTIVITAS PER ASET
+      ─────────────────────────────────────────────────────────────── */}
+      {showAssetHistoryModal && assetHistoryData && createPortal(
+        <div
+          style={{
+            position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)',
+            backdropFilter: 'blur(4px)', display: 'flex', justifyContent: 'center',
+            alignItems: 'center', zIndex: 3000, padding: '16px', overscrollBehavior: 'contain'
+          }}
+          onClick={() => setShowAssetHistoryModal(false)}
+        >
+          <div
+            className="card"
+            style={{ width: '100%', maxWidth: '640px', maxHeight: '88vh', overflowY: 'auto', background: 'var(--bg-surface-opaque)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+              <div>
+                <h2 style={{ fontSize: '17px', fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}>
+                  📋 Log Riwayat Aset: {assetHistoryData.name}
+                </h2>
+                <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                  Kode: <strong>{assetHistoryData.asset_code}</strong> · Cabang: <strong>{assetHistoryData.branch_name || '-'}</strong>
+                </div>
+              </div>
+              <button type="button" onClick={() => setShowAssetHistoryModal(false)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', fontSize: '18px', cursor: 'pointer' }}>✕</button>
+            </div>
+
+            {assetHistoryLoading ? (
+              <div style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>Memuat log aktivitas aset...</div>
+            ) : !assetHistoryData.logs || assetHistoryData.logs.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>Belum ada log aktivitas untuk aset ini.</div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                {assetHistoryData.logs.map((log) => (
+                  <div key={log.id} style={{
+                    padding: '12px 14px',
+                    borderRadius: '10px',
+                    background: 'var(--bg-hover)',
+                    border: '1px solid var(--border-color)',
+                    borderLeft: `4px solid ${
+                      log.log_type === 'Penggantian' ? '#f59e0b' :
+                      log.log_type === 'Penambahan' ? '#10b981' :
+                      log.log_type === 'Mutasi Cabang' ? '#3b82f6' :
+                      log.log_type === 'Edit Aset' ? '#06b6d4' : '#8b5cf6'
+                    }`
+                  }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                      <span style={{ fontSize: '11.5px', fontWeight: 800, color: 'var(--text-primary)' }}>{log.log_type}</span>
+                      <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                        📅 {log.log_date} {log.created_at ? `· ${new Date(log.created_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}` : ''}
+                      </span>
+                    </div>
+                    {log.log_type === 'Mutasi Cabang' && (
+                      <div style={{ fontSize: '12.5px', color: 'var(--text-primary)', marginTop: '4px' }}>
+                        ↳ {log.from_branch_name || '-'} ➔ <strong>{log.to_branch_name || '-'}</strong>
+                      </div>
+                    )}
+                    {log.log_type === 'Penggantian' && log.replacement_asset_name && (
+                      <div style={{ fontSize: '12.5px', color: 'var(--color-success)', fontWeight: 700, marginTop: '4px' }}>
+                        ↳ Diganti dengan: {log.replacement_asset_name}
+                      </div>
+                    )}
+                    <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                      {log.reason}{log.notes ? ` • ${log.notes}` : ''}
+                    </div>
+                    <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '4px' }}>
+                      👤 Dilakukan oleh: <strong style={{ color: 'var(--text-primary)' }}>{log.performed_by || 'System'}</strong>
+                      {log.cost > 0 ? ` · Biaya: ${fmtRp(log.cost)}` : ''}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>,
         document.body

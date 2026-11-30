@@ -41,6 +41,14 @@ export default function OutletActivity() {
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [copySuccess, setCopySuccess] = useState(false);
 
+  // Unified User Activity Logs State
+  const [activityLogs, setActivityLogs] = useState([]);
+  const [activityLogsLoading, setActivityLogsLoading] = useState(false);
+  const [logFilterModule, setLogFilterModule] = useState('');
+  const [logFilterAction, setLogFilterAction] = useState('');
+  const [logFilterBranch, setLogFilterBranch] = useState('');
+  const [logFilterSearch, setLogFilterSearch] = useState('');
+
   // Visits State
   const [visits, setVisits] = useState([]);
   const [visitsLoading, setVisitsLoading] = useState(false);
@@ -283,6 +291,29 @@ export default function OutletActivity() {
       fetchBranchHistory(selectedBranchId);
     }
   }, [activeTab, selectedBranchId, fetchBranchHistory]);
+
+  const fetchActivityLogs = useCallback(async () => {
+    setActivityLogsLoading(true);
+    try {
+      const params = { limit: 150 };
+      if (logFilterModule) params.module = logFilterModule;
+      if (logFilterAction) params.action_type = logFilterAction;
+      if (logFilterBranch) params.branch_id = logFilterBranch;
+      if (logFilterSearch.trim()) params.search = logFilterSearch.trim();
+      const res = await outletActivityApi.getLogs(params);
+      if (res.success) setActivityLogs(res.data || []);
+    } catch (err) {
+      console.error('Error loading activity logs:', err);
+    } finally {
+      setActivityLogsLoading(false);
+    }
+  }, [logFilterModule, logFilterAction, logFilterBranch, logFilterSearch]);
+
+  useEffect(() => {
+    if (activeTab === 'logs') {
+      fetchActivityLogs();
+    }
+  }, [activeTab, fetchActivityLogs]);
 
   // Handle Copy to WhatsApp
   const handleCopyWhatsApp = async () => {
@@ -603,7 +634,8 @@ export default function OutletActivity() {
           { id: 'visits', label: '📝 Riwayat Kunjungan', count: visits.length },
           { id: 'incidents', label: '🚨 Log Kejadian Cabang', count: incidents.filter(i => i.status !== 'Resolved').length },
           { id: 'actions', label: '📌 Daftar PR & Tugas', count: actionItems.filter(a => a.status !== 'Done').length },
-          { id: 'explorer', label: '🏢 Rekam Jejak per Cabang', count: null }
+          { id: 'explorer', label: '🏢 Rekam Jejak per Cabang', count: null },
+          { id: 'logs', label: '📜 Log Aktivitas User', count: null }
         ].map(tab => (
           <button
             key={tab.id}
@@ -1779,6 +1811,131 @@ export default function OutletActivity() {
               </div>
             </div>
           ) : null}
+        </div>
+      )}
+
+      {/* ─────────────────────────────────────────────────────────────
+          TAB 6: LOG AKTIVITAS USER (INVENTARIS, KUNJUNGAN, KEJADIAN, PR)
+      ─────────────────────────────────────────────────────────────── */}
+      {activeTab === 'logs' && (
+        <div>
+          <div className="card" style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center', marginBottom: '16px', padding: '12px 16px' }}>
+            <select
+              value={logFilterModule}
+              onChange={(e) => setLogFilterModule(e.target.value)}
+              style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', color: 'var(--text-primary)', padding: '8px 12px', borderRadius: '8px', fontSize: '13px' }}
+            >
+              <option value="">Semua Modul</option>
+              <option value="asset">📦 Inventaris / Aset</option>
+              <option value="visit">📝 Kunjungan Outlet</option>
+              <option value="incident">🚨 Kejadian / Insiden</option>
+              <option value="action_item">📌 PR / Tindak Lanjut</option>
+            </select>
+
+            <select
+              value={logFilterAction}
+              onChange={(e) => setLogFilterAction(e.target.value)}
+              style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', color: 'var(--text-primary)', padding: '8px 12px', borderRadius: '8px', fontSize: '13px' }}
+            >
+              <option value="">Semua Jenis Aksi</option>
+              <option value="Penambahan">Penambahan</option>
+              <option value="Edit Aset">Edit Aset</option>
+              <option value="Edit">Edit Aktivitas</option>
+              <option value="Mutasi Cabang">Mutasi Cabang</option>
+              <option value="Perbaikan/Servis">Perbaikan / Servis</option>
+              <option value="Penggantian">Penggantian Aset</option>
+              <option value="Update Status">Update Status</option>
+              <option value="Penghapusan">Penghapusan</option>
+            </select>
+
+            <select
+              value={logFilterBranch}
+              onChange={(e) => setLogFilterBranch(e.target.value)}
+              style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', color: 'var(--text-primary)', padding: '8px 12px', borderRadius: '8px', fontSize: '13px' }}
+            >
+              <option value="">Semua Cabang</option>
+              {branches.map(b => (
+                <option key={b.id} value={b.id}>{b.name} ({b.code})</option>
+              ))}
+            </select>
+
+            <input
+              type="text"
+              value={logFilterSearch}
+              onChange={(e) => setLogFilterSearch(e.target.value)}
+              placeholder="Cari petugas, nama item, kode, atau perubahan..."
+              style={{ flex: 1, minWidth: '200px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', color: 'var(--text-primary)', padding: '8px 12px', borderRadius: '8px', fontSize: '13px' }}
+            />
+
+            <button
+              type="button"
+              onClick={fetchActivityLogs}
+              style={{ padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--bg-surface)', color: 'var(--text-primary)', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer' }}
+            >
+              🔄 Muat Ulang
+            </button>
+
+            <div style={{ marginLeft: 'auto', fontSize: '12px', color: 'var(--text-muted)' }}>
+              Total: <strong>{activityLogs.length}</strong> Log
+            </div>
+          </div>
+
+          {activityLogsLoading ? (
+            <div style={{ textAlign: 'center', padding: '40px', color: 'var(--text-muted)' }}>Memuat log aktivitas user...</div>
+          ) : activityLogs.length === 0 ? (
+            <div className="card" style={{ textAlign: 'center', padding: '40px', color: 'var(--text-muted)' }}>
+              Belum ada log aktivitas yang cocok dengan filter.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {activityLogs.map(log => {
+                const modLabel =
+                  log.module === 'asset' ? '📦 Inventaris' :
+                  log.module === 'visit' ? '📝 Kunjungan' :
+                  log.module === 'incident' ? '🚨 Kejadian' : '📌 PR / Tugas';
+                const accent =
+                  log.action_type === 'Penghapusan' ? '#ef4444' :
+                  log.action_type === 'Penambahan' ? '#10b981' :
+                  log.action_type === 'Mutasi Cabang' ? '#3b82f6' :
+                  log.action_type === 'Penggantian' ? '#f59e0b' :
+                  log.action_type === 'Edit Aset' || log.action_type === 'Edit' ? '#06b6d4' : '#8b5cf6';
+                return (
+                  <div key={log.id} className="card" style={{ padding: '13px 16px', borderLeft: `4px solid ${accent}` }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '8px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '6px', background: 'var(--bg-secondary)', color: 'var(--text-secondary)', border: '1px solid var(--border-color)' }}>
+                          {modLabel}
+                        </span>
+                        <span style={{ fontSize: '11px', fontWeight: 800, padding: '2px 8px', borderRadius: '6px', background: `${accent}22`, color: accent }}>
+                          {log.action_type}
+                        </span>
+                        <strong style={{ fontSize: '13px', color: 'var(--text-primary)' }}>
+                          {log.entity_title || '-'}{log.entity_code ? ` (${log.entity_code})` : ''}
+                        </strong>
+                        {log.branch_name && (
+                          <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>· 🏢 {log.branch_name}</span>
+                        )}
+                      </div>
+                      <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                        🕒 {log.created_at ? new Date(log.created_at).toLocaleString('id-ID') : '-'}
+                      </span>
+                    </div>
+
+                    {log.summary && (
+                      <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)', marginTop: '6px', lineHeight: 1.5 }}>
+                        {log.summary}
+                      </div>
+                    )}
+
+                    <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '5px' }}>
+                      👤 Dilakukan oleh: <strong style={{ color: 'var(--text-primary)' }}>{log.performed_by}</strong>
+                      {log.performed_role ? ` (${log.performed_role})` : ''}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 

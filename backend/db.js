@@ -888,6 +888,29 @@ async function initDb() {
     await query.run('CREATE INDEX IF NOT EXISTS idx_asset_logs_date ON outlet_asset_logs(log_date)').catch(() => {});
     await query.run('CREATE INDEX IF NOT EXISTS idx_asset_logs_type ON outlet_asset_logs(log_type)').catch(() => {});
 
+    // 14c. Unified Outlet & Inventory User Activity Logs (never cascades on delete)
+    await query.run(`
+      CREATE TABLE IF NOT EXISTS outlet_activity_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        module TEXT NOT NULL,
+        entity_id INTEGER,
+        entity_code TEXT,
+        entity_title TEXT,
+        branch_id INTEGER,
+        action_type TEXT NOT NULL,
+        performed_by TEXT NOT NULL,
+        performed_role TEXT,
+        summary TEXT,
+        changes_json TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    await query.run('CREATE INDEX IF NOT EXISTS idx_act_logs_module ON outlet_activity_logs(module)').catch(() => {});
+    await query.run('CREATE INDEX IF NOT EXISTS idx_act_logs_entity ON outlet_activity_logs(module, entity_id)').catch(() => {});
+    await query.run('CREATE INDEX IF NOT EXISTS idx_act_logs_branch ON outlet_activity_logs(branch_id)').catch(() => {});
+    await query.run('CREATE INDEX IF NOT EXISTS idx_act_logs_actor ON outlet_activity_logs(performed_by)').catch(() => {});
+    await query.run('CREATE INDEX IF NOT EXISTS idx_act_logs_created ON outlet_activity_logs(created_at DESC)').catch(() => {});
+
     // --- Mobile Offline Sync Tracking Columns & Indexes ---
     const mobileSyncMigrations = [
       { table: 'outlet_assets', col: 'client_uuid TEXT' },

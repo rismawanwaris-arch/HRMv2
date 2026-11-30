@@ -715,6 +715,10 @@ export const outletActivityApi = {
   updateActionItem: (id, data) => api.put(`/outlet-activity/action-items/${id}`, data),
   deleteActionItem: (id) => api.delete(`/outlet-activity/action-items/${id}`),
 
+  getLogs: (params) => {
+    const qs = buildQueryString(params);
+    return api.get(`/outlet-activity/logs${qs ? `?${qs}` : ''}`);
+  },
   getBranchHistory: (branchId) => api.get(`/outlet-activity/branches/${branchId}/history`),
   getPhotoUrl: (filename) => {
     const token = encodeURIComponent(localStorage.getItem('auth_token') || '');

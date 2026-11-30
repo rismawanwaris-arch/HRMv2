@@ -28,6 +28,9 @@ router.post('/action-items', controller.createActionItem);
 router.put('/action-items/:id', controller.updateActionItem);
 router.delete('/action-items/:id', requireRole(...FINANCE), controller.deleteActionItem);
 
+// Unified User Activity Logs (Assets, Visits, Incidents, Action Items)
+router.get('/logs', controller.getActivityLogs);
+
 // Branch-Centric Comprehensive History & Profile
 router.get('/branches/:id/history', controller.getBranchHistory);
 

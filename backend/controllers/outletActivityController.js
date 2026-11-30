@@ -1,7 +1,45 @@
 const { query } = require('../db');
 const { outletPhotosDir, cleanupUploadedFiles } = require('../utils/helpers');
+const { buildFieldDiff, logActivity } = require('../utils/activityLogger');
 const fs = require('fs');
 const path = require('path');
+
+const VISIT_FIELD_LABELS = {
+  branch_id: 'Cabang',
+  visit_date: 'Tanggal Kunjungan',
+  visit_time: 'Jam Kunjungan',
+  visitor_name: 'Petugas Kunjungan',
+  purpose: 'Tujuan',
+  status: 'Status',
+  score_cleanliness: 'Skor Kebersihan',
+  score_security: 'Skor Keamanan',
+  score_display: 'Skor Display',
+  score_sop: 'Skor SOP',
+  overall_score: 'Skor Keseluruhan',
+  notes: 'Catatan',
+  action_plan: 'Rencana Tindak Lanjut',
+  staff_present: 'Staf Hadir',
+};
+
+const INCIDENT_FIELD_LABELS = {
+  branch_id: 'Cabang',
+  category: 'Kategori',
+  severity: 'Tingkat Keparahan',
+  title: 'Judul Kejadian',
+  description: 'Deskripsi',
+  action_taken: 'Tindakan Diambil',
+  status: 'Status',
+  resolved_date: 'Tanggal Selesai',
+};
+
+const ACTION_ITEM_FIELD_LABELS = {
+  task_description: 'Deskripsi Tugas',
+  assigned_to: 'Penanggung Jawab',
+  due_date: 'Batas Waktu',
+  priority: 'Prioritas',
+  status: 'Status',
+  completion_notes: 'Catatan Penyelesaian',
+};
 
 function safeParseJsonArray(str) {
   if (!str) return [];
@@ -398,6 +436,17 @@ exports.createVisit = async (req, res) => {
 
     const createdId = result.id;
 
+    await logActivity({
+      module: 'visit',
+      entityId: createdId,
+      entityCode: `VST-${createdId}`,
+      entityTitle: purpose || 'Kunjungan Outlet',
+      branchId: parseInt(branch_id, 10),
+      actionType: 'Penambahan',
+      user: req.user,
+      summary: `Kunjungan outlet (${purpose || '-'}) tanggal ${visit_date}, petugas: ${visitor}, skor rata-rata: ${overallScore}.`,
+    });
+
     res.status(201).json({
       success: true,
       message: 'Kunjungan outlet berhasil dicatat.',
@@ -492,27 +541,57 @@ exports.updateVisit = async (req, res) => {
       WHERE id = ?
     `;
 
+    const nextVisit = {
+      branch_id: nextBranchId,
+      visit_date: visit_date ?? existing.visit_date,
+      visit_time: visit_time ?? existing.visit_time,
+      visitor_name: visitor_name ?? existing.visitor_name,
+      purpose: purpose ?? existing.purpose,
+      status: status ?? existing.status,
+      score_cleanliness: parseInt(score_cleanliness ?? existing.score_cleanliness, 10) || 0,
+      score_security: parseInt(score_security ?? existing.score_security, 10) || 0,
+      score_display: parseInt(score_display ?? existing.score_display, 10) || 0,
+      score_sop: parseInt(score_sop ?? existing.score_sop, 10) || 0,
+      overall_score: overallScore,
+      notes: notes ?? existing.notes,
+      action_plan: action_plan ?? existing.action_plan,
+      staff_present: staff_present ?? existing.staff_present,
+    };
+
     await query.run(updateSql, [
-      nextBranchId,
-      visit_date ?? existing.visit_date,
-      visit_time ?? existing.visit_time,
-      visitor_name ?? existing.visitor_name,
-      purpose ?? existing.purpose,
-      status ?? existing.status,
-      parseInt(score_cleanliness ?? existing.score_cleanliness, 10) || 0,
-      parseInt(score_security ?? existing.score_security, 10) || 0,
-      parseInt(score_display ?? existing.score_display, 10) || 0,
-      parseInt(score_sop ?? existing.score_sop, 10) || 0,
-      overallScore,
+      nextVisit.branch_id,
+      nextVisit.visit_date,
+      nextVisit.visit_time,
+      nextVisit.visitor_name,
+      nextVisit.purpose,
+      nextVisit.status,
+      nextVisit.score_cleanliness,
+      nextVisit.score_security,
+      nextVisit.score_display,
+      nextVisit.score_sop,
+      nextVisit.overall_score,
       checklist_data !== undefined
         ? (typeof checklist_data === 'object' ? JSON.stringify(checklist_data) : checklist_data)
         : existing.checklist_data,
-      notes ?? existing.notes,
-      action_plan ?? existing.action_plan,
-      staff_present ?? existing.staff_present,
+      nextVisit.notes,
+      nextVisit.action_plan,
+      nextVisit.staff_present,
       JSON.stringify(currentPhotos),
       id
     ]);
+
+    const visitDiff = buildFieldDiff(existing, nextVisit, VISIT_FIELD_LABELS);
+    await logActivity({
+      module: 'visit',
+      entityId: id,
+      entityCode: `VST-${id}`,
+      entityTitle: nextVisit.purpose || 'Kunjungan Outlet',
+      branchId: nextVisit.branch_id,
+      actionType: 'Edit',
+      user: req.user,
+      summary: visitDiff.summary || 'Data kunjungan outlet diperbarui.',
+      changes: visitDiff.changes,
+    });
 
     res.json({ success: true, message: 'Data kunjungan berhasil diperbarui.' });
   } catch (error) {
@@ -550,6 +629,16 @@ exports.deleteVisit = async (req, res) => {
     }
 
     await query.run('DELETE FROM outlet_visits WHERE id = ?', [id]);
+    await logActivity({
+      module: 'visit',
+      entityId: id,
+      entityCode: `VST-${id}`,
+      entityTitle: existing.purpose || 'Kunjungan Outlet',
+      branchId: existing.branch_id,
+      actionType: 'Penghapusan',
+      user: req.user,
+      summary: `Kunjungan outlet tanggal ${existing.visit_date} (${existing.purpose || '-'}) dihapus.`,
+    });
     res.json({ success: true, message: 'Data kunjungan berhasil dihapus.' });
   } catch (error) {
     console.error('API Error (deleteVisit):', error);
@@ -668,6 +757,17 @@ exports.createIncident = async (req, res) => {
       JSON.stringify(photosList)
     ]);
 
+    await logActivity({
+      module: 'incident',
+      entityId: result.id,
+      entityCode: `INC-${result.id}`,
+      entityTitle: title,
+      branchId: parseInt(branch_id, 10),
+      actionType: 'Penambahan',
+      user: req.user,
+      summary: `Kejadian outlet "${title}" (${category || 'Operasional & Kasir'}, severity: ${severity || 'Medium'}) dilaporkan oleh ${reporter}.`,
+    });
+
     res.status(201).json({
       success: true,
       message: 'Kejadian outlet berhasil dicatat.',
@@ -728,19 +828,43 @@ exports.updateIncident = async (req, res) => {
       WHERE id = ?
     `;
 
+    const nextIncident = {
+      branch_id: nextBranchId,
+      category: category ?? existing.category,
+      severity: severity ?? existing.severity,
+      title: title ?? existing.title,
+      description: description ?? existing.description,
+      action_taken: action_taken ?? existing.action_taken,
+      status: finalStatus,
+      resolved_date: resolved,
+    };
+
     await query.run(updateSql, [
-      nextBranchId,
-      category ?? existing.category,
-      severity ?? existing.severity,
-      title ?? existing.title,
-      description ?? existing.description,
-      action_taken ?? existing.action_taken,
-      finalStatus,
-      resolved,
+      nextIncident.branch_id,
+      nextIncident.category,
+      nextIncident.severity,
+      nextIncident.title,
+      nextIncident.description,
+      nextIncident.action_taken,
+      nextIncident.status,
+      nextIncident.resolved_date,
       linked_employee_id !== undefined ? (linked_employee_id ? parseInt(linked_employee_id, 10) : null) : existing.linked_employee_id,
       JSON.stringify(currentPhotos),
       id
     ]);
+
+    const incDiff = buildFieldDiff(existing, nextIncident, INCIDENT_FIELD_LABELS);
+    await logActivity({
+      module: 'incident',
+      entityId: id,
+      entityCode: `INC-${id}`,
+      entityTitle: nextIncident.title,
+      branchId: nextIncident.branch_id,
+      actionType: existing.status !== nextIncident.status ? 'Update Status' : 'Edit',
+      user: req.user,
+      summary: incDiff.summary || 'Data kejadian outlet diperbarui.',
+      changes: incDiff.changes,
+    });
 
     res.json({ success: true, message: 'Data kejadian berhasil diperbarui.' });
   } catch (error) {
@@ -756,7 +880,7 @@ exports.updateIncident = async (req, res) => {
 exports.deleteIncident = async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
-    const existing = await query.get('SELECT id, photos FROM outlet_incidents WHERE id = ?', [id]);
+    const existing = await query.get('SELECT id, title, branch_id, category, photos FROM outlet_incidents WHERE id = ?', [id]);
     if (!existing) {
       return res.status(404).json({ success: false, message: 'Data kejadian tidak ditemukan.' });
     }
@@ -765,6 +889,16 @@ exports.deleteIncident = async (req, res) => {
       if (fs.existsSync(fp)) { try { fs.unlinkSync(fp); } catch {} }
     }
     await query.run('DELETE FROM outlet_incidents WHERE id = ?', [id]);
+    await logActivity({
+      module: 'incident',
+      entityId: id,
+      entityCode: `INC-${id}`,
+      entityTitle: existing.title || 'Kejadian Outlet',
+      branchId: existing.branch_id,
+      actionType: 'Penghapusan',
+      user: req.user,
+      summary: `Kejadian outlet "${existing.title || '-'}" (${existing.category || '-'}) dihapus.`,
+    });
     res.json({ success: true, message: 'Data kejadian berhasil dihapus.' });
   } catch (error) {
     console.error('API Error (deleteIncident):', error);
@@ -831,6 +965,17 @@ exports.createActionItem = async (req, res) => {
       priority || 'Medium'
     ]);
 
+    await logActivity({
+      module: 'action_item',
+      entityId: result.id,
+      entityCode: `PR-${result.id}`,
+      entityTitle: task_description,
+      branchId: parseInt(branch_id, 10),
+      actionType: 'Penambahan',
+      user: req.user,
+      summary: `Tindak lanjut baru "${task_description}" (prioritas: ${priority || 'Medium'}, PIC: ${assigned_to || '-'}).`,
+    });
+
     res.status(201).json({ success: true, message: 'Tindak lanjut (PR) berhasil ditambahkan.', id: result.id });
   } catch (error) {
     console.error('API Error (createActionItem):', error);
@@ -858,15 +1003,37 @@ exports.updateActionItem = async (req, res) => {
       WHERE id = ?
     `;
 
+    const nextAction = {
+      task_description: task_description ?? existing.task_description,
+      assigned_to: assigned_to ?? existing.assigned_to,
+      due_date: due_date ?? existing.due_date,
+      priority: priority ?? existing.priority,
+      status: status ?? existing.status,
+      completion_notes: completion_notes ?? existing.completion_notes,
+    };
+
     await query.run(updateSql, [
-      task_description ?? existing.task_description,
-      assigned_to ?? existing.assigned_to,
-      due_date ?? existing.due_date,
-      priority ?? existing.priority,
-      status ?? existing.status,
-      completion_notes ?? existing.completion_notes,
+      nextAction.task_description,
+      nextAction.assigned_to,
+      nextAction.due_date,
+      nextAction.priority,
+      nextAction.status,
+      nextAction.completion_notes,
       id
     ]);
+
+    const actDiff = buildFieldDiff(existing, nextAction, ACTION_ITEM_FIELD_LABELS);
+    await logActivity({
+      module: 'action_item',
+      entityId: id,
+      entityCode: `PR-${id}`,
+      entityTitle: nextAction.task_description,
+      branchId: existing.branch_id,
+      actionType: existing.status !== nextAction.status ? 'Update Status' : 'Edit',
+      user: req.user,
+      summary: actDiff.summary || 'Tindak lanjut diperbarui.',
+      changes: actDiff.changes,
+    });
 
     res.json({ success: true, message: 'Status tindak lanjut berhasil diperbarui.' });
   } catch (error) {
@@ -881,11 +1048,85 @@ exports.updateActionItem = async (req, res) => {
 exports.deleteActionItem = async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
+    const existing = await query.get('SELECT id, branch_id, task_description FROM outlet_action_items WHERE id = ?', [id]);
     await query.run('DELETE FROM outlet_action_items WHERE id = ?', [id]);
+    if (existing) {
+      await logActivity({
+        module: 'action_item',
+        entityId: id,
+        entityCode: `PR-${id}`,
+        entityTitle: existing.task_description,
+        branchId: existing.branch_id,
+        actionType: 'Penghapusan',
+        user: req.user,
+        summary: `Tindak lanjut "${existing.task_description}" dihapus.`,
+      });
+    }
     res.json({ success: true, message: 'Tindak lanjut berhasil dihapus.' });
   } catch (error) {
     console.error('API Error (deleteActionItem):', error);
     res.status(500).json({ success: false, message: 'Gagal menghapus tindak lanjut.' });
+  }
+};
+
+/**
+ * 14b. GET /api/outlet-activity/logs
+ * Unified user activity log across assets, visits, incidents, and action items.
+ */
+exports.getActivityLogs = async (req, res) => {
+  try {
+    const { module: mod, action_type, branch_id, entity_id, performed_by, search, limit = 100 } = req.query;
+    const safeLimit = Math.max(1, Math.min(parseInt(limit, 10) || 100, 500));
+    let sql = `
+      SELECT l.*, b.name as branch_name, b.code as branch_code
+      FROM outlet_activity_logs l
+      LEFT JOIN branches b ON l.branch_id = b.id
+      WHERE 1=1
+    `;
+    const params = [];
+
+    if (mod) {
+      sql += ' AND LOWER(l.module) = LOWER(?)';
+      params.push(mod);
+    }
+    if (action_type) {
+      sql += ' AND LOWER(l.action_type) = LOWER(?)';
+      params.push(action_type);
+    }
+    if (branch_id) {
+      sql += ' AND l.branch_id = ?';
+      params.push(parseInt(branch_id, 10));
+    }
+    if (entity_id) {
+      sql += ' AND l.entity_id = ?';
+      params.push(parseInt(entity_id, 10));
+    }
+    if (performed_by && performed_by.trim() !== '') {
+      sql += ' AND LOWER(l.performed_by) LIKE LOWER(?)';
+      params.push(`%${performed_by.trim()}%`);
+    }
+    if (search && search.trim() !== '') {
+      const term = `%${search.trim()}%`;
+      sql += ' AND (l.entity_title LIKE ? OR l.entity_code LIKE ? OR l.summary LIKE ? OR l.performed_by LIKE ?)';
+      params.push(term, term, term, term);
+    }
+
+    sql += ' ORDER BY l.id DESC LIMIT ?';
+    params.push(safeLimit);
+
+    const rows = await query.all(sql, params);
+    const data = rows.map((r) => {
+      let changes = null;
+      if (r.changes_json) {
+        try { changes = JSON.parse(r.changes_json); } catch {}
+      }
+      return { ...r, changes };
+    });
+
+    res.json({ success: true, data });
+  } catch (error) {
+    console.error('API Error (getActivityLogs):', error);
+    res.status(500).json({ success: false, message: 'Gagal memuat log aktivitas user.' });
   }
 };
 

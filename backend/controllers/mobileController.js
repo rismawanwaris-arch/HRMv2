@@ -20,6 +20,7 @@ const {
   LEGACY_ASSET_STATUSES,
 } = require('../utils/dropdownOptions');
 const { getMobileSessionPolicy } = require('../utils/mobileSessionPolicy');
+const { logActivity } = require('../utils/activityLogger');
 
 function safeParseJsonArray(str) {
   if (!str) return [];
@@ -309,6 +310,17 @@ exports.syncAsset = async (req, res) => {
       ]
     );
 
+    await logActivity({
+      module: 'asset',
+      entityId: newAssetId,
+      entityCode: finalCode,
+      entityTitle: cleanName,
+      branchId: branchIdInt,
+      actionType: 'Penambahan',
+      user: req.user,
+      summary: `[Mobile] Registrasi aset baru "${cleanName}" (${cleanCategory}), kondisi ${safeCondition}.`,
+    });
+
     res.status(201).json({
       success: true,
       message: 'Aset berhasil disinkronkan ke server.',
@@ -440,6 +452,17 @@ exports.syncVisit = async (req, res) => {
       sanitizeText(created_at_client, 40) || new Date().toISOString()
     ]);
 
+    await logActivity({
+      module: 'visit',
+      entityId: result.id,
+      entityCode: `VST-${result.id}`,
+      entityTitle: cleanPurpose || 'Kunjungan Outlet',
+      branchId: branchIdInt,
+      actionType: 'Penambahan',
+      user: req.user,
+      summary: `[Mobile] Kunjungan outlet (${cleanPurpose || '-'}) oleh ${cleanVisitor}.`,
+    });
+
     res.status(201).json({
       success: true,
       message: 'Data kunjungan audit berhasil disimpan.',
@@ -561,6 +584,17 @@ exports.syncIncident = async (req, res) => {
       JSON.stringify(photosList),
       sanitizeText(created_at_client, 40) || new Date().toISOString()
     ]);
+
+    await logActivity({
+      module: 'incident',
+      entityId: result.id,
+      entityCode: `INC-${result.id}`,
+      entityTitle: cleanTitle || 'Kejadian Outlet',
+      branchId: branchIdInt,
+      actionType: 'Penambahan',
+      user: req.user,
+      summary: `[Mobile] Laporan insiden "${cleanTitle || '-'}" (${safeCategory}) dilaporkan oleh ${cleanReporter}.`,
+    });
 
     res.status(201).json({
       success: true,

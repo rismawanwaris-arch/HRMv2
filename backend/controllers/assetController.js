@@ -2,6 +2,22 @@ const fs = require('fs');
 const path = require('path');
 const { query } = require('../db');
 const { generateAccessCode, cleanupUploadedFiles, outletPhotosDir } = require('../utils/helpers');
+const { formatActor, buildFieldDiff, logActivity } = require('../utils/activityLogger');
+
+const ASSET_FIELD_LABELS = {
+  asset_code: 'Kode Aset',
+  name: 'Nama Aset',
+  category: 'Kategori',
+  branch_id: 'Cabang',
+  purchase_date: 'Tanggal Perolehan',
+  purchase_cost: 'Harga Beli',
+  condition: 'Kondisi',
+  status: 'Status',
+  brand: 'Merk/Brand',
+  serial_number: 'Serial Number',
+  vendor_supplier: 'Vendor/Supplier',
+  notes: 'Catatan',
+};
 
 function safeParseJsonArray(str) {
   if (!str) return [];
@@ -256,6 +272,7 @@ exports.createAsset = async (req, res) => {
 
       assetId = result.id;
 
+      const actor = formatActor(null, req.user);
       // Log the addition
       await query.run(`
         INSERT INTO outlet_asset_logs (
@@ -266,7 +283,7 @@ exports.createAsset = async (req, res) => {
         date,
         branchIdInt,
         parsedCost,
-        req.user?.username || 'Wisnu (GA)',
+        actor,
         notes || 'Aset baru berhasil didaftarkan ke sistem.'
       ]);
       await query.run('COMMIT');
@@ -274,6 +291,17 @@ exports.createAsset = async (req, res) => {
       await query.run('ROLLBACK').catch(() => {});
       throw txErr;
     }
+
+    await logActivity({
+      module: 'asset',
+      entityId: assetId,
+      entityCode: finalCode,
+      entityTitle: name.trim(),
+      branchId: branchIdInt,
+      actionType: 'Penambahan',
+      user: req.user,
+      summary: `Pendaftaran aset baru "${name.trim()}" (${category}), kondisi ${condition || 'Baik'}, biaya Rp ${parsedCost.toLocaleString('id-ID')}.`,
+    });
 
     res.status(201).json({
       success: true,
@@ -316,7 +344,8 @@ exports.updateAsset = async (req, res) => {
       brand,
       serial_number,
       vendor_supplier,
-      notes
+      notes,
+      edit_reason
     } = req.body;
 
     const parsedBranchId = (branch_id !== undefined && branch_id !== null && String(branch_id).trim() !== '')
@@ -324,16 +353,59 @@ exports.updateAsset = async (req, res) => {
       : existing.branch_id;
     const nextBranchId = Number.isNaN(parsedBranchId) ? existing.branch_id : parsedBranchId;
 
+    if (nextBranchId !== existing.branch_id) {
+      const targetBranch = await query.get('SELECT id FROM branches WHERE id = ?', [nextBranchId]);
+      if (!targetBranch) {
+        cleanupUploadedFiles(req.files);
+        return res.status(400).json({ success: false, message: 'Cabang outlet tidak ditemukan.' });
+      }
+    }
+
     const parsedCost = (purchase_cost !== undefined && purchase_cost !== null && String(purchase_cost).trim() !== '')
       ? parseFloat(purchase_cost)
       : existing.purchase_cost;
     const nextCost = Number.isNaN(parsedCost) ? existing.purchase_cost : parsedCost;
 
     let currentPhotos = safeParseJsonArray(existing.photos);
+    let newFiles = [];
     if (req.files && Array.isArray(req.files) && req.files.length > 0) {
-      const newFiles = req.files.map(f => f.filename);
+      newFiles = req.files.map(f => f.filename);
       currentPhotos = [...currentPhotos, ...newFiles];
     }
+
+    const nextValues = {
+      name: (name !== undefined && String(name).trim() !== '') ? String(name).trim() : existing.name,
+      category: (category !== undefined && String(category).trim() !== '') ? String(category).trim() : existing.category,
+      branch_id: nextBranchId,
+      asset_code: (asset_code !== undefined && String(asset_code).trim() !== '') ? String(asset_code).trim() : existing.asset_code,
+      purchase_date: purchase_date !== undefined ? (String(purchase_date).trim() || existing.purchase_date) : existing.purchase_date,
+      purchase_cost: nextCost,
+      condition: (condition !== undefined && String(condition).trim() !== '') ? String(condition).trim() : existing.condition,
+      status: (status !== undefined && String(status).trim() !== '') ? String(status).trim() : existing.status,
+      brand: brand !== undefined ? (String(brand).trim() || null) : existing.brand,
+      serial_number: serial_number !== undefined ? (String(serial_number).trim() || null) : existing.serial_number,
+      vendor_supplier: vendor_supplier !== undefined ? (String(vendor_supplier).trim() || null) : existing.vendor_supplier,
+      notes: notes !== undefined ? (String(notes).trim() || null) : existing.notes,
+    };
+
+    // Resolve branch names for clearer diff summary if branch changed
+    const branchNameMap = {};
+    if (nextValues.branch_id !== existing.branch_id) {
+      const bRows = await query.all('SELECT id, name FROM branches WHERE id IN (?, ?)', [existing.branch_id, nextValues.branch_id]);
+      for (const b of bRows) branchNameMap[String(b.id)] = b.name;
+    }
+
+    const diff = buildFieldDiff(existing, nextValues, ASSET_FIELD_LABELS, {
+      branch_id: (v) => branchNameMap[v] || `#${v}`,
+      purchase_cost: (v) => `Rp ${(parseFloat(v) || 0).toLocaleString('id-ID')}`,
+    });
+
+    const summaryParts = [];
+    if (diff.summary) summaryParts.push(diff.summary);
+    if (newFiles.length > 0) summaryParts.push(`+${newFiles.length} foto baru ditambahkan`);
+    const changeSummary = summaryParts.join('; ') || 'Pembaruan data aset';
+    const actor = formatActor(null, req.user);
+    const reasonText = (edit_reason && String(edit_reason).trim()) ? String(edit_reason).trim() : 'Edit data inventaris aset';
 
     const updateSql = `
       UPDATE outlet_assets
@@ -343,26 +415,65 @@ exports.updateAsset = async (req, res) => {
       WHERE id = ?
     `;
 
-    await query.run(updateSql, [
-      (name !== undefined && String(name).trim() !== '') ? String(name).trim() : existing.name,
-      category ?? existing.category,
-      nextBranchId,
-      asset_code ?? existing.asset_code,
-      purchase_date ?? existing.purchase_date,
-      nextCost,
-      condition ?? existing.condition,
-      status ?? existing.status,
-      brand ?? existing.brand,
-      serial_number ?? existing.serial_number,
-      vendor_supplier ?? existing.vendor_supplier,
-      JSON.stringify(currentPhotos),
-      notes ?? existing.notes,
-      id
-    ]);
+    await query.run('BEGIN TRANSACTION');
+    try {
+      await query.run(updateSql, [
+        nextValues.name,
+        nextValues.category,
+        nextValues.branch_id,
+        nextValues.asset_code,
+        nextValues.purchase_date,
+        nextValues.purchase_cost,
+        nextValues.condition,
+        nextValues.status,
+        nextValues.brand,
+        nextValues.serial_number,
+        nextValues.vendor_supplier,
+        JSON.stringify(currentPhotos),
+        nextValues.notes,
+        id
+      ]);
 
-    res.json({ success: true, message: 'Data aset berhasil diperbarui.' });
+      await query.run(
+        `INSERT INTO outlet_asset_logs (
+          asset_id, log_type, log_date, from_branch_id, to_branch_id, cost, reason, performed_by, photos, notes
+        ) VALUES (?, 'Edit Aset', ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          getTodayDateStr(),
+          existing.branch_id,
+          nextValues.branch_id,
+          0,
+          reasonText,
+          actor,
+          JSON.stringify(newFiles),
+          changeSummary,
+        ]
+      );
+      await query.run('COMMIT');
+    } catch (txErr) {
+      await query.run('ROLLBACK').catch(() => {});
+      throw txErr;
+    }
+
+    await logActivity({
+      module: 'asset',
+      entityId: id,
+      entityCode: nextValues.asset_code,
+      entityTitle: nextValues.name,
+      branchId: nextValues.branch_id,
+      actionType: 'Edit Aset',
+      user: req.user,
+      summary: `${reasonText}: ${changeSummary}`,
+      changes: diff.changes,
+    });
+
+    res.json({ success: true, message: 'Data aset berhasil diperbarui dan dicatat di log aktivitas.' });
   } catch (error) {
     cleanupUploadedFiles(req.files);
+    if (error.message && error.message.includes('UNIQUE constraint failed: outlet_assets.asset_code')) {
+      return res.status(409).json({ success: false, message: 'Kode aset sudah digunakan aset lain.' });
+    }
     console.error('API Error (updateAsset):', error);
     res.status(500).json({ success: false, message: 'Gagal memperbarui data aset.' });
   }
@@ -411,7 +522,7 @@ exports.replaceAsset = async (req, res) => {
 
     const date = log_date || getTodayDateStr();
     const cost = parseFloat(replacement_cost) || 0;
-    const actor = performed_by?.trim() || req.user?.username || 'Wisnu (GA)';
+    const actor = formatActor(performed_by, req.user);
 
     let newAssetId = null;
     let newAssetCode = null;
@@ -492,6 +603,18 @@ exports.replaceAsset = async (req, res) => {
       throw txErr;
     }
 
+    await logActivity({
+      module: 'asset',
+      entityId: id,
+      entityCode: existing.asset_code,
+      entityTitle: existing.name,
+      branchId: existing.branch_id,
+      actionType: 'Penggantian',
+      user: req.user,
+      performedBy: actor,
+      summary: `Aset diganti dengan "${replacement_asset_name}"${newAssetCode ? ` (${newAssetCode})` : ''}. Alasan: ${reason}.`,
+    });
+
     res.json({
       success: true,
       message: `Aset lama ${existing.name} berhasil ditandai 'Diganti', dan ${replacement_asset_name} telah dicatat.`,
@@ -536,7 +659,11 @@ exports.mutateAsset = async (req, res) => {
     }
 
     const date = log_date || getTodayDateStr();
-    const actor = performed_by?.trim() || req.user?.username || 'Wisnu (GA)';
+    const actor = formatActor(performed_by, req.user);
+
+    const branchRows = await query.all('SELECT id, name FROM branches WHERE id IN (?, ?)', [existing.branch_id, targetBranchId]);
+    const fromName = branchRows.find(b => b.id === existing.branch_id)?.name || `#${existing.branch_id}`;
+    const toName = branchRows.find(b => b.id === targetBranchId)?.name || `#${targetBranchId}`;
 
     await query.run('BEGIN TRANSACTION');
     try {
@@ -559,13 +686,25 @@ exports.mutateAsset = async (req, res) => {
         targetBranchId,
         reason || 'Kebutuhan operasional cabang',
         actor,
-        notes || `Aset dipindahkan ke cabang baru.`
+        notes || `Aset dipindahkan dari ${fromName} ke ${toName}.`
       ]);
       await query.run('COMMIT');
     } catch (txErr) {
       await query.run('ROLLBACK').catch(() => {});
       throw txErr;
     }
+
+    await logActivity({
+      module: 'asset',
+      entityId: id,
+      entityCode: existing.asset_code,
+      entityTitle: existing.name,
+      branchId: targetBranchId,
+      actionType: 'Mutasi Cabang',
+      user: req.user,
+      performedBy: actor,
+      summary: `Mutasi dari ${fromName} → ${toName}. Alasan: ${reason || 'Kebutuhan operasional cabang'}.`,
+    });
 
     res.json({ success: true, message: 'Mutasi cabang aset berhasil disimpan.' });
   } catch (error) {
@@ -597,7 +736,7 @@ exports.serviceAsset = async (req, res) => {
 
     const date = log_date || getTodayDateStr();
     const repairCost = parseFloat(cost) || 0;
-    const actor = performed_by?.trim() || req.user?.username || 'Wisnu (GA)';
+    const actor = formatActor(performed_by, req.user);
 
     // Update condition
     await query.run(`
@@ -621,6 +760,18 @@ exports.serviceAsset = async (req, res) => {
       notes || `Kondisi aset setelah perbaikan: ${new_condition}.`
     ]);
 
+    await logActivity({
+      module: 'asset',
+      entityId: id,
+      entityCode: existing.asset_code,
+      entityTitle: existing.name,
+      branchId: existing.branch_id,
+      actionType: 'Perbaikan/Servis',
+      user: req.user,
+      performedBy: actor,
+      summary: `Servis: ${reason || 'Perawatan rutin'} · Biaya Rp ${repairCost.toLocaleString('id-ID')} · Kondisi: ${existing.condition} → ${new_condition}.`,
+    });
+
     res.json({ success: true, message: 'Catatan servis aset berhasil disimpan.' });
   } catch (error) {
     console.error('API Error (serviceAsset):', error);
@@ -634,7 +785,7 @@ exports.serviceAsset = async (req, res) => {
 exports.deleteAsset = async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
-    const existing = await query.get('SELECT id, photos FROM outlet_assets WHERE id = ?', [id]);
+    const existing = await query.get('SELECT id, asset_code, name, category, branch_id, photos FROM outlet_assets WHERE id = ?', [id]);
     if (!existing) {
       return res.status(404).json({ success: false, message: 'Aset tidak ditemukan.' });
     }
@@ -652,6 +803,17 @@ exports.deleteAsset = async (req, res) => {
       }
     }
 
+    await logActivity({
+      module: 'asset',
+      entityId: id,
+      entityCode: existing.asset_code,
+      entityTitle: existing.name,
+      branchId: existing.branch_id,
+      actionType: 'Penghapusan',
+      user: req.user,
+      summary: `Aset "${existing.name}" (${existing.asset_code}, kategori ${existing.category}) dihapus dari sistem.`,
+    });
+
     res.json({ success: true, message: 'Aset berhasil dihapus.' });
   } catch (error) {
     console.error('API Error (deleteAsset):', error);
@@ -665,7 +827,8 @@ exports.deleteAsset = async (req, res) => {
  */
 exports.getAllAssetLogs = async (req, res) => {
   try {
-    const { log_type, branch_id, limit = 50 } = req.query;
+    const { log_type, branch_id, performed_by, search, limit = 100 } = req.query;
+    const safeLimit = Math.max(1, Math.min(parseInt(limit, 10) || 100, 500));
     let sql = `
       SELECT l.*, a.name as asset_name, a.asset_code, a.category as asset_category,
              fb.name as from_branch_name, fb.code as from_branch_code,
@@ -686,9 +849,18 @@ exports.getAllAssetLogs = async (req, res) => {
       sql += ' AND (l.from_branch_id = ? OR l.to_branch_id = ?)';
       params.push(parseInt(branch_id, 10), parseInt(branch_id, 10));
     }
+    if (performed_by && performed_by.trim() !== '') {
+      sql += ' AND LOWER(l.performed_by) LIKE LOWER(?)';
+      params.push(`%${performed_by.trim()}%`);
+    }
+    if (search && search.trim() !== '') {
+      const term = `%${search.trim()}%`;
+      sql += ' AND (a.name LIKE ? OR a.asset_code LIKE ? OR l.reason LIKE ? OR l.notes LIKE ? OR l.performed_by LIKE ?)';
+      params.push(term, term, term, term, term);
+    }
 
     sql += ' ORDER BY l.id DESC LIMIT ?';
-    params.push(parseInt(limit, 10));
+    params.push(safeLimit);
 
     const rows = await query.all(sql, params);
     const parsed = rows.map(r => ({
