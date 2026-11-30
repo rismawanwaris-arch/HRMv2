@@ -20,6 +20,7 @@ import LaporanKeuanganGudang from './views/LaporanKeuanganGudang';
 import LaporanKonsolidasi from './views/LaporanKonsolidasi';
 import Settings from './views/Settings';
 import DropdownSettings from './views/DropdownSettings';
+import UserManagement from './views/UserManagement';
 import Discipline from './views/Discipline';
 import UploadPelamar from './views/UploadPelamar';
 import OutletActivity from './views/OutletActivity';
@@ -92,6 +93,16 @@ function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(() => !!localStorage.getItem('auth_token'));
   const [currentUsername, setCurrentUsername] = useState(() => localStorage.getItem('auth_username') || '');
   const [currentRole, setCurrentRole] = useState(() => localStorage.getItem('auth_role') || 'master');
+  const [menuPermissions, setMenuPermissions] = useState(() => {
+    try {
+      const raw = localStorage.getItem('auth_menu_permissions');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return null;
+  });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Change Password state
@@ -119,9 +130,12 @@ function App() {
     localStorage.removeItem('auth_token');
     localStorage.removeItem('auth_username');
     localStorage.removeItem('auth_role');
+    localStorage.removeItem('auth_role_name');
+    localStorage.removeItem('auth_menu_permissions');
     setIsAuthenticated(false);
     setCurrentUsername('');
     setCurrentRole('master');
+    setMenuPermissions(null);
     setShowProfileModal(false);
     setMobileMenuOpen(false);
     setSelectedCandidateId(null);
@@ -167,31 +181,76 @@ function App() {
     });
   };
 
-  const handleLogin = (token, username, role = 'master') => {
+  const refreshAuthProfile = useCallback(async () => {
+    if (!localStorage.getItem('auth_token')) return;
+    try {
+      const res = await authApi.me();
+      if (res.success && res.data) {
+        if (res.data.role) {
+          localStorage.setItem('auth_role', res.data.role);
+          setCurrentRole(res.data.role);
+        }
+        if (res.data.role_name) {
+          localStorage.setItem('auth_role_name', res.data.role_name);
+        }
+        if (Array.isArray(res.data.menu_permissions)) {
+          localStorage.setItem('auth_menu_permissions', JSON.stringify(res.data.menu_permissions));
+          setMenuPermissions(res.data.menu_permissions);
+        }
+      }
+    } catch {
+      // auth:expired handler handles invalid tokens automatically
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      refreshAuthProfile();
+    }
+  }, [isAuthenticated, refreshAuthProfile]);
+
+  const handleLogin = (token, username, role = 'master', perms = null, roleName = null) => {
     localStorage.setItem('auth_token', token);
     localStorage.setItem('auth_username', username);
     localStorage.setItem('auth_role', role);
+    if (roleName) localStorage.setItem('auth_role_name', roleName);
+    if (Array.isArray(perms)) {
+      localStorage.setItem('auth_menu_permissions', JSON.stringify(perms));
+      setMenuPermissions(perms);
+    } else {
+      localStorage.removeItem('auth_menu_permissions');
+      setMenuPermissions(null);
+    }
     setIsAuthenticated(true);
     setCurrentUsername(username);
     setCurrentRole(role);
     setView('dashboard');
   };
 
-  // Access control helpers
+  // Dynamic menu access control (Master always has full access; custom roles follow live permissions)
+  const hasMenu = (key, legacyFallback) => {
+    if (currentRole === 'master') return true;
+    if (Array.isArray(menuPermissions)) return menuPermissions.includes(key);
+    return legacyFallback;
+  };
+
   const canAccess = {
-    rekrutmen:        ['staff', 'master'].includes(currentRole),
-    karyawan:         ['finance', 'master'].includes(currentRole),
-    cabang:           ['finance', 'master'].includes(currentRole),
-    absensi:          true,
-    payroll:          ['finance', 'master'].includes(currentRole),
-    laporan:          ['finance', 'master'].includes(currentRole),
-    settings:         currentRole === 'master',
-    disiplin:         ['finance', 'master'].includes(currentRole),
-    cuti:             true,
-    pinjaman:         ['finance', 'master'].includes(currentRole),
-    klaim:            true,
-    aktivitas_outlet: true,
-    assets:           true,
+    dashboard:        hasMenu('dashboard', true),
+    rekrutmen:        hasMenu('rekrutmen', ['staff', 'master'].includes(currentRole)),
+    karyawan:         hasMenu('karyawan', ['finance', 'master'].includes(currentRole)),
+    cabang:           hasMenu('cabang', ['finance', 'master'].includes(currentRole)),
+    absensi:          hasMenu('absensi', true),
+    payroll:          hasMenu('payroll', ['finance', 'master'].includes(currentRole)),
+    laporan:          hasMenu('laporan', ['finance', 'master'].includes(currentRole)),
+    dropdown_settings:hasMenu('dropdown_settings', currentRole === 'master'),
+    settings:         hasMenu('settings', currentRole === 'master'),
+    user_management:  hasMenu('user_management', currentRole === 'master'),
+    disiplin:         hasMenu('disiplin', ['finance', 'master'].includes(currentRole)),
+    cuti:             hasMenu('cuti', true),
+    pinjaman:         hasMenu('pinjaman', ['finance', 'master'].includes(currentRole)),
+    klaim:            hasMenu('klaim', true),
+    aktivitas_outlet: hasMenu('aktivitas_outlet', true),
+    assets:           hasMenu('assets', true),
   };
 
   const handleChangePassword = async (e) => {
@@ -299,9 +358,11 @@ function App() {
       case 'settings':
         return canAccess.settings ? <Settings currentRole={currentRole} /> : <Denied />;
       case 'dropdown-settings':
-        return canAccess.settings ? <DropdownSettings /> : <Denied />;
+        return canAccess.dropdown_settings ? <DropdownSettings /> : <Denied />;
+      case 'user-management':
+        return canAccess.user_management ? <UserManagement onPermissionsUpdated={refreshAuthProfile} /> : <Denied />;
       case 'attendance':
-        return <AttendanceManagement />;
+        return canAccess.absensi ? <AttendanceManagement /> : <Denied />;
       case 'payroll':
         return canAccess.payroll ? <PayrollManagement /> : <Denied />;
       case 'laporan-konter':
@@ -325,9 +386,9 @@ function App() {
       case 'claims':
         return canAccess.klaim ? <ClaimsAndTHR currentRole={currentRole} /> : <Denied />;
       case 'outlet-activity':
-        return <OutletActivity />;
+        return canAccess.aktivitas_outlet ? <OutletActivity /> : <Denied />;
       case 'assets':
-        return <AssetManagement />;
+        return canAccess.assets ? <AssetManagement /> : <Denied />;
       default:
         return <MasterDashboard setView={navigate} currentRole={currentRole} canAccess={canAccess} />;
     }
@@ -448,13 +509,13 @@ function App() {
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#f59e0b' }}><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
               Inventaris & Aset GA
             </li>}
-            <li
+            {canAccess.absensi && <li
               className={`sidebar-item ${view === 'attendance' ? 'active' : ''}`}
               onClick={() => navigate('attendance')}
             >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#3b82f6' }}><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><polyline points="9 16 11 18 15 14"/></svg>
               Absensi
-            </li>
+            </li>}
             {canAccess.payroll && <li
               className={`sidebar-item ${view === 'payroll' ? 'active' : ''}`}
               onClick={() => navigate('payroll')}
@@ -470,6 +531,7 @@ function App() {
               Disiplin & Pelanggaran
             </li>}
             {/* ── LAYANAN HR & KLAIM GROUP (SunFish HR Modules) ── */}
+            {(canAccess.cuti || canAccess.pinjaman || canAccess.klaim) && (
             <li style={{ listStyle: 'none' }}>
               <div
                 className={`sidebar-item${hrServiceViews.includes(view) ? ' active' : ''}`}
@@ -484,13 +546,15 @@ function App() {
               </div>
               {isHrServiceOpen && (
                 <ul className="sidebar-submenu" style={{ listStyle: 'none', margin: '2px 0 4px', padding: '0', display: 'flex', flexDirection: 'column', gap: '2px', borderLeft: '2px solid rgba(20,184,166,0.35)', marginLeft: '12px', paddingLeft: '8px' }}>
-                  <li
-                    className={`sidebar-item ${view === 'leaves' ? 'active' : ''}`}
-                    onClick={() => navigate('leaves')}
-                    style={{ fontSize: '13px', padding: '8px 10px' }}
-                  >
-                    Cuti & Saldo Cuti
-                  </li>
+                  {canAccess.cuti && (
+                    <li
+                      className={`sidebar-item ${view === 'leaves' ? 'active' : ''}`}
+                      onClick={() => navigate('leaves')}
+                      style={{ fontSize: '13px', padding: '8px 10px' }}
+                    >
+                      Cuti & Saldo Cuti
+                    </li>
+                  )}
                   {canAccess.pinjaman && (
                     <li
                       className={`sidebar-item ${view === 'loans' ? 'active' : ''}`}
@@ -500,16 +564,19 @@ function App() {
                       Kasbon & Pinjaman
                     </li>
                   )}
-                  <li
-                    className={`sidebar-item ${view === 'claims' ? 'active' : ''}`}
-                    onClick={() => navigate('claims')}
-                    style={{ fontSize: '13px', padding: '8px 10px' }}
-                  >
-                    Lembur, Klaim & THR
-                  </li>
+                  {canAccess.klaim && (
+                    <li
+                      className={`sidebar-item ${view === 'claims' ? 'active' : ''}`}
+                      onClick={() => navigate('claims')}
+                      style={{ fontSize: '13px', padding: '8px 10px' }}
+                    >
+                      Lembur, Klaim & THR
+                    </li>
+                  )}
                 </ul>
               )}
             </li>
+            )}
             {/* ── LAPORAN KEUANGAN GROUP ── */}
             {canAccess.laporan && (
               <li style={{ listStyle: 'none' }}>
@@ -554,12 +621,19 @@ function App() {
                 )}
               </li>
             )}
-            {canAccess.settings && <li
+            {canAccess.dropdown_settings && <li
               className={`sidebar-item ${view === 'dropdown-settings' ? 'active' : ''}`}
               onClick={() => navigate('dropdown-settings')}
             >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#8b5cf6' }}><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
               Master Dropdown
+            </li>}
+            {canAccess.user_management && <li
+              className={`sidebar-item ${view === 'user-management' ? 'active' : ''}`}
+              onClick={() => navigate('user-management')}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#a855f7' }}><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
+              Manajemen User & Level
             </li>}
             {canAccess.settings && <li
               className={`sidebar-item ${view === 'settings' ? 'active' : ''}`}

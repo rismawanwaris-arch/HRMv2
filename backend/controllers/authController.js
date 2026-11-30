@@ -2,6 +2,13 @@ const crypto = require('crypto');
 const { query } = require('../db');
 const { verifyPassword, generateToken, hashPassword, needsRehash } = require('../utils/crypto');
 const { getMobileSessionPolicy } = require('../utils/mobileSessionPolicy');
+const {
+  MENU_CATALOG,
+  ALL_MENU_KEYS,
+  sanitizePermissions,
+  getRoleProfile,
+  listAllRoles,
+} = require('../utils/rolePermissions');
 
 const MIN_PASSWORD_LENGTH = 8;
 
@@ -28,6 +35,7 @@ exports.login = async (req, res) => {
         }
       }
       const role = admin.role || 'master';
+      const roleProfile = await getRoleProfile(role);
       const isMobile = req.baseUrl === '/api/mobile' || (req.originalUrl || '').startsWith('/api/mobile/');
       const tv = Number(admin.token_version || 1);
 
@@ -70,12 +78,15 @@ exports.login = async (req, res) => {
           expires_at: expiresAtIso,
           session_policy: policy,
           role,
+          role_name: roleProfile.name,
+          menu_permissions: roleProfile.permissions,
           username: admin.username,
           user: {
             id: admin.id,
             username: admin.username,
             name: admin.username === 'admin' ? 'Administrator HRGA' : admin.username,
-            role
+            role,
+            role_name: roleProfile.name,
           }
         });
       }
@@ -89,12 +100,15 @@ exports.login = async (req, res) => {
         expires_in: Math.floor(ttlMs / 1000),
         expires_at: new Date(Date.now() + ttlMs).toISOString(),
         role,
+        role_name: roleProfile.name,
+        menu_permissions: roleProfile.permissions,
         username: admin.username,
         user: {
           id: admin.id,
           username: admin.username,
           name: admin.username === 'admin' ? 'Administrator HRGA' : admin.username,
-          role
+          role,
+          role_name: roleProfile.name,
         }
       });
     } else {
@@ -143,11 +157,39 @@ exports.changePassword = async (req, res) => {
   }
 };
 
-const VALID_ROLES = ['staff', 'finance', 'master'];
+const ROLE_CODE_REGEX = /^[a-z0-9][a-z0-9_-]{1,31}$/;
+
+exports.getAuthMe = async (req, res) => {
+  try {
+    const roleProfile = await getRoleProfile(req.user?.role || 'staff');
+    res.json({
+      success: true,
+      data: {
+        id: req.user?.id,
+        username: req.user?.username,
+        role: roleProfile.code,
+        role_name: roleProfile.name,
+        role_color: roleProfile.color,
+        menu_permissions: roleProfile.permissions,
+        menu_catalog: MENU_CATALOG,
+      },
+    });
+  } catch (err) {
+    console.error('getAuthMe error:', err);
+    res.status(500).json({ success: false, message: 'Gagal memuat profil sesi.' });
+  }
+};
 
 exports.listAdmins = async (req, res) => {
   try {
-    const rows = await query.all('SELECT id, username, role FROM admins ORDER BY id ASC');
+    const rows = await query.all(
+      `SELECT a.id, a.username, a.role,
+              COALESCE(r.name, a.role) AS role_name,
+              COALESCE(r.color, '#6366f1') AS role_color
+       FROM admins a
+       LEFT JOIN roles r ON r.code = a.role
+       ORDER BY a.id ASC`
+    );
     res.json({ success: true, data: rows });
   } catch (err) {
     console.error(err);
@@ -159,11 +201,13 @@ exports.createAdmin = async (req, res) => {
   try {
     const { username, password, role } = req.body;
     const cleanUsername = String(username || '').trim();
-    if (!cleanUsername || !password || !role) {
-      return res.status(400).json({ success: false, message: 'Username, password, dan role wajib diisi.' });
+    const cleanRole = String(role || '').trim().toLowerCase();
+    if (!cleanUsername || !password || !cleanRole) {
+      return res.status(400).json({ success: false, message: 'Username, password, dan level/role wajib diisi.' });
     }
-    if (!VALID_ROLES.includes(role)) {
-      return res.status(400).json({ success: false, message: 'Role tidak valid.' });
+    const roleRow = await query.get('SELECT code, name FROM roles WHERE code = ?', [cleanRole]);
+    if (!roleRow) {
+      return res.status(400).json({ success: false, message: 'Level/role tidak ditemukan.' });
     }
     if (String(password).length < MIN_PASSWORD_LENGTH) {
       return res.status(400).json({ success: false, message: `Password minimal ${MIN_PASSWORD_LENGTH} karakter.` });
@@ -175,9 +219,13 @@ exports.createAdmin = async (req, res) => {
     const hashed = hashPassword(password);
     const result = await query.run(
       'INSERT INTO admins (username, password, role) VALUES (?, ?, ?)',
-      [cleanUsername, hashed, role]
+      [cleanUsername, hashed, cleanRole]
     );
-    res.json({ success: true, data: { id: result.id, username: cleanUsername, role }, message: 'Akun admin berhasil dibuat.' });
+    res.json({
+      success: true,
+      data: { id: result.id, username: cleanUsername, role: cleanRole, role_name: roleRow.name },
+      message: `User "${cleanUsername}" (${roleRow.name}) berhasil dibuat.`,
+    });
   } catch (err) {
     console.error(err);
     res.status(500).json({ success: false, message: 'Server error.' });
@@ -187,24 +235,160 @@ exports.createAdmin = async (req, res) => {
 exports.updateAdminRole = async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
-    const { role } = req.body;
-    if (!VALID_ROLES.includes(role)) {
-      return res.status(400).json({ success: false, message: 'Role tidak valid.' });
+    const cleanRole = String(req.body.role || '').trim().toLowerCase();
+    const roleRow = await query.get('SELECT code, name FROM roles WHERE code = ?', [cleanRole]);
+    if (!roleRow) {
+      return res.status(400).json({ success: false, message: 'Level/role tidak valid.' });
     }
     const target = await query.get('SELECT id FROM admins WHERE id = ?', [id]);
     if (!target) {
-      return res.status(404).json({ success: false, message: 'Akun admin tidak ditemukan.' });
+      return res.status(404).json({ success: false, message: 'Akun user tidak ditemukan.' });
     }
     // Prevent demoting yourself
     const self = await query.get('SELECT id FROM admins WHERE username = ?', [req.user.username]);
     if (self && self.id === id) {
-      return res.status(400).json({ success: false, message: 'Tidak bisa mengubah role akun Anda sendiri.' });
+      return res.status(400).json({ success: false, message: 'Tidak bisa mengubah level akun Anda sendiri.' });
     }
-    await query.run('UPDATE admins SET role = ? WHERE id = ?', [role, id]);
-    res.json({ success: true, message: 'Role berhasil diubah.' });
+    await query.run('UPDATE admins SET role = ? WHERE id = ?', [cleanRole, id]);
+    res.json({ success: true, message: `Level user berhasil diubah ke ${roleRow.name}.` });
   } catch (err) {
     console.error(err);
     res.status(500).json({ success: false, message: 'Server error.' });
+  }
+};
+
+exports.resetAdminPassword = async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    const { newPassword } = req.body;
+    if (!newPassword || String(newPassword).length < MIN_PASSWORD_LENGTH) {
+      return res.status(400).json({ success: false, message: `Password baru minimal ${MIN_PASSWORD_LENGTH} karakter.` });
+    }
+    const target = await query.get('SELECT id, username FROM admins WHERE id = ?', [id]);
+    if (!target) {
+      return res.status(404).json({ success: false, message: 'Akun user tidak ditemukan.' });
+    }
+    const hashed = hashPassword(String(newPassword));
+    await query.run(
+      'UPDATE admins SET password = ?, token_version = COALESCE(token_version, 1) + 1 WHERE id = ?',
+      [hashed, id]
+    );
+    await query.run(
+      "UPDATE mobile_sessions SET revoked_at = ?, revoked_reason = 'password_reset_by_master' WHERE admin_id = ? AND revoked_at IS NULL",
+      [new Date().toISOString(), id]
+    );
+    res.json({ success: true, message: `Password "${target.username}" berhasil direset dan sesi lamanya dicabut.` });
+  } catch (err) {
+    console.error('resetAdminPassword error:', err);
+    res.status(500).json({ success: false, message: 'Gagal mereset password.' });
+  }
+};
+
+exports.listRoles = async (req, res) => {
+  try {
+    const roles = await listAllRoles();
+    res.json({ success: true, data: roles, menu_catalog: MENU_CATALOG });
+  } catch (err) {
+    console.error('listRoles error:', err);
+    res.status(500).json({ success: false, message: 'Gagal memuat daftar level & hak akses.' });
+  }
+};
+
+exports.createRole = async (req, res) => {
+  try {
+    const rawCode = String(req.body.code || '').trim().toLowerCase().replace(/\s+/g, '_');
+    const name = String(req.body.name || '').trim();
+    const description = String(req.body.description || '').trim().slice(0, 300);
+    const color = /^#[0-9a-fA-F]{6}$/.test(String(req.body.color || '').trim())
+      ? String(req.body.color).trim()
+      : '#6366f1';
+
+    if (!name) {
+      return res.status(400).json({ success: false, message: 'Nama level wajib diisi.' });
+    }
+    const code = rawCode || name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    if (!ROLE_CODE_REGEX.test(code)) {
+      return res.status(400).json({ success: false, message: 'Kode level harus huruf kecil/angka/underscore (2–32 karakter).' });
+    }
+    const existing = await query.get('SELECT code FROM roles WHERE code = ?', [code]);
+    if (existing) {
+      return res.status(409).json({ success: false, message: `Kode level "${code}" sudah digunakan.` });
+    }
+    const permissions = sanitizePermissions(req.body.permissions || ['dashboard']);
+    if (permissions.length === 0) permissions.push('dashboard');
+
+    await query.run(
+      `INSERT INTO roles (code, name, description, color, is_system, permissions_json)
+       VALUES (?, ?, ?, ?, 0, ?)`,
+      [code, name.slice(0, 80), description, color, JSON.stringify(permissions)]
+    );
+    const created = await getRoleProfile(code);
+    res.status(201).json({ success: true, data: created, message: `Level "${name}" berhasil dibuat.` });
+  } catch (err) {
+    console.error('createRole error:', err);
+    res.status(500).json({ success: false, message: 'Gagal membuat level baru.' });
+  }
+};
+
+exports.updateRole = async (req, res) => {
+  try {
+    const code = String(req.params.code || '').trim().toLowerCase();
+    const existing = await query.get('SELECT * FROM roles WHERE code = ?', [code]);
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Level tidak ditemukan.' });
+    }
+
+    const name = req.body.name !== undefined ? String(req.body.name).trim().slice(0, 80) : existing.name;
+    if (!name) {
+      return res.status(400).json({ success: false, message: 'Nama level tidak boleh kosong.' });
+    }
+    const description = req.body.description !== undefined
+      ? String(req.body.description).trim().slice(0, 300)
+      : (existing.description || '');
+    const color = req.body.color !== undefined && /^#[0-9a-fA-F]{6}$/.test(String(req.body.color).trim())
+      ? String(req.body.color).trim()
+      : existing.color;
+
+    // Master always retains all permissions so Master cannot lock themselves out
+    const permissions = code === 'master'
+      ? [...ALL_MENU_KEYS]
+      : (req.body.permissions !== undefined
+          ? sanitizePermissions(req.body.permissions)
+          : sanitizePermissions(JSON.parse(existing.permissions_json || '[]')));
+
+    await query.run(
+      `UPDATE roles
+       SET name = ?, description = ?, color = ?, permissions_json = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE code = ?`,
+      [name, description, color, JSON.stringify(permissions), code]
+    );
+    const updated = await getRoleProfile(code);
+    res.json({ success: true, data: updated, message: `Hak akses level "${name}" berhasil disimpan.` });
+  } catch (err) {
+    console.error('updateRole error:', err);
+    res.status(500).json({ success: false, message: 'Gagal memperbarui level.' });
+  }
+};
+
+exports.deleteRole = async (req, res) => {
+  try {
+    const code = String(req.params.code || '').trim().toLowerCase();
+    const existing = await query.get('SELECT * FROM roles WHERE code = ?', [code]);
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Level tidak ditemukan.' });
+    }
+    if (existing.is_system) {
+      return res.status(400).json({ success: false, message: `Level bawaan sistem ("${existing.name}") tidak dapat dihapus, tetapi hak akses menunya tetap bisa dikustomisasi.` });
+    }
+    const usedBy = await query.get('SELECT COUNT(*) as cnt FROM admins WHERE role = ?', [code]);
+    if (usedBy && usedBy.cnt > 0) {
+      return res.status(400).json({ success: false, message: `Level "${existing.name}" masih digunakan oleh ${usedBy.cnt} user. Pindahkan user ke level lain dulu sebelum menghapus.` });
+    }
+    await query.run('DELETE FROM roles WHERE code = ?', [code]);
+    res.json({ success: true, message: `Level "${existing.name}" berhasil dihapus.` });
+  } catch (err) {
+    console.error('deleteRole error:', err);
+    res.status(500).json({ success: false, message: 'Gagal menghapus level.' });
   }
 };
 

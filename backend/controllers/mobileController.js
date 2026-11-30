@@ -87,6 +87,7 @@ exports.health = (req, res) => {
  */
 exports.me = async (req, res) => {
   const role = req.user?.role || 'staff';
+  const menuPerms = Array.isArray(req.user?.menu_permissions) ? req.user.menu_permissions : [];
   const sessionPolicy = await getMobileSessionPolicy();
   res.json({
     success: true,
@@ -94,6 +95,8 @@ exports.me = async (req, res) => {
       id: req.user?.id,
       username: req.user?.username,
       role,
+      role_name: req.user?.role_name || role,
+      menu_permissions: menuPerms,
       session_id: req.user?.sid || null,
       session_expires_at: req.user?.session_expires_at || null,
       server_time: new Date().toISOString(),

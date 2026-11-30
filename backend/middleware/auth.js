@@ -1,6 +1,7 @@
 const { verifyToken } = require('../utils/crypto');
 const { query } = require('../db');
 const { getMobileSessionPolicy } = require('../utils/mobileSessionPolicy');
+const { getRoleProfile } = require('../utils/rolePermissions');
 
 const QUERY_TOKEN_ALLOWED_PATHS = /^\/api\/(outlet-activity\/photos\/[^/?#]+|mobile\/photos\/[^/?#]+|candidates\/template-excel|candidates\/\d+\/documents\/\d+\/file)(\?|$)/;
 const LAST_ACTIVE_THROTTLE_MS = 30 * 1000;
@@ -91,11 +92,16 @@ async function authenticateToken(req, res, next) {
       sessionExpiresAt = session.expires_at || sessionExpiresAt;
     }
 
+    const roleCode = admin.role || 'master';
+    const roleProfile = await getRoleProfile(roleCode);
+
     req.user = {
       ...decoded,
       id: admin.id,
       username: admin.username,
-      role: admin.role || 'master',
+      role: roleCode,
+      role_name: roleProfile.name,
+      menu_permissions: roleProfile.permissions,
       token_version: currentVersion,
       sid: decoded.sid || null,
       session_expires_at: sessionExpiresAt,

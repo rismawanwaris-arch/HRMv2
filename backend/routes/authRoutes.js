@@ -35,13 +35,21 @@ const { requireRole } = require('../middleware/roleCheck');
 router.post('/login', ...loginHandlers);
 router.post('/logout', authenticateToken, auditLog, authController.logout);
 router.post('/change-password', ...changePasswordHandlers);
+router.get('/auth/me', authenticateToken, authController.getAuthMe);
 
-// Admin management — master only
+// Admin / User management — master only
 router.get('/admins', authenticateToken, requireRole('master'), authController.listAdmins);
 router.post('/admins', authenticateToken, auditLog, requireRole('master'), authController.createAdmin);
 router.put('/admins/:id/role', authenticateToken, auditLog, requireRole('master'), authController.updateAdminRole);
+router.put('/admins/:id/reset-password', authenticateToken, auditLog, requireRole('master'), authController.resetAdminPassword);
 router.post('/admins/:id/revoke-sessions', authenticateToken, auditLog, requireRole('master'), authController.revokeAdminSessions);
 router.delete('/admins/:id', authenticateToken, auditLog, requireRole('master'), authController.deleteAdmin);
+
+// Custom Role & Menu Permission management — master only
+router.get('/roles', authenticateToken, requireRole('master'), authController.listRoles);
+router.post('/roles', authenticateToken, auditLog, requireRole('master'), authController.createRole);
+router.put('/roles/:code', authenticateToken, auditLog, requireRole('master'), authController.updateRole);
+router.delete('/roles/:code', authenticateToken, auditLog, requireRole('master'), authController.deleteRole);
 
 // Mobile session management — master only
 router.get('/mobile-sessions', authenticateToken, requireRole('master'), authController.listMobileSessions);

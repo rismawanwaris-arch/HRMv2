@@ -75,32 +75,32 @@ app.locals.dbReady = initDb()
 
 const { authenticateToken } = require('./middleware/auth');
 const { auditLog } = require('./middleware/audit');
-const { requireRole } = require('./middleware/roleCheck');
+const { requireRole, requireMenu } = require('./middleware/roleCheck');
 
 const STAFF   = ['staff', 'finance', 'master'];
 const FINANCE = ['finance', 'master'];
 const MASTER  = ['master'];
 
 app.use('/api', require('./routes/authRoutes'));
-app.use('/api/dashboard',  authenticateToken, requireRole(...STAFF),   require('./routes/dashboardRoutes'));
-app.use('/api/audit-log',  authenticateToken, requireRole(...MASTER),  require('./routes/auditRoutes'));
-app.use('/api/employees',  authenticateToken, auditLog, requireRole(...FINANCE), require('./routes/employeeRoutes'));
-app.use('/api/candidates', authenticateToken, auditLog, requireRole('staff', 'master'), require('./routes/candidateRoutes'));
-app.use('/api/stages',     authenticateToken, auditLog, requireRole('staff', 'master'), require('./routes/stageRoutes'));
-app.use('/api/branches',   authenticateToken, auditLog, requireRole(...STAFF),   require('./routes/branchRoutes'));
+app.use('/api/dashboard',  authenticateToken, requireMenu('dashboard'),                require('./routes/dashboardRoutes'));
+app.use('/api/audit-log',  authenticateToken, requireRole(...MASTER),                  require('./routes/auditRoutes'));
+app.use('/api/employees',  authenticateToken, auditLog, requireMenu('karyawan'),       require('./routes/employeeRoutes'));
+app.use('/api/candidates', authenticateToken, auditLog, requireMenu('rekrutmen'),      require('./routes/candidateRoutes'));
+app.use('/api/stages',     authenticateToken, auditLog, requireMenu('rekrutmen'),      require('./routes/stageRoutes'));
+app.use('/api/branches',   authenticateToken, auditLog, requireRole(...STAFF),         require('./routes/branchRoutes'));
 const settingsController = require('./controllers/settingsController');
 app.get('/api/dropdown-options', authenticateToken, requireRole(...STAFF), settingsController.getDropdownOptions);
-app.use('/api/settings',   authenticateToken, auditLog, requireRole(...MASTER),  require('./routes/settingsRoutes'));
-app.use('/api/staff',      authenticateToken, auditLog, requireRole(...FINANCE), require('./routes/staffRoutes'));
-app.use('/api/attendance', authenticateToken, auditLog, requireRole(...STAFF),   require('./routes/attendanceRoutes'));
-app.use('/api/payroll',    authenticateToken, auditLog, requireRole(...FINANCE), require('./routes/payrollRoutes'));
-app.use('/api/financial',  authenticateToken, auditLog, requireRole(...FINANCE), require('./routes/financialRoutes'));
-app.use('/api/discipline', authenticateToken, auditLog, requireRole(...FINANCE), require('./routes/disciplineRoutes'));
-app.use('/api/leaves',     authenticateToken, auditLog, requireRole(...STAFF),   require('./routes/leaveRoutes'));
-app.use('/api/loans',      authenticateToken, auditLog, requireRole(...FINANCE), require('./routes/loanRoutes'));
-app.use('/api/claims',     authenticateToken, auditLog, requireRole(...STAFF),   require('./routes/claimsRoutes'));
-app.use('/api/outlet-activity', authenticateToken, auditLog, requireRole(...STAFF), require('./routes/outletActivityRoutes'));
-app.use('/api/assets',          authenticateToken, auditLog, requireRole(...STAFF), require('./routes/assetRoutes'));
+app.use('/api/settings',   authenticateToken, auditLog, requireMenu('settings', 'dropdown_settings'), require('./routes/settingsRoutes'));
+app.use('/api/staff',      authenticateToken, auditLog, requireMenu('karyawan'),       require('./routes/staffRoutes'));
+app.use('/api/attendance', authenticateToken, auditLog, requireMenu('absensi'),        require('./routes/attendanceRoutes'));
+app.use('/api/payroll',    authenticateToken, auditLog, requireMenu('payroll'),        require('./routes/payrollRoutes'));
+app.use('/api/financial',  authenticateToken, auditLog, requireMenu('laporan'),        require('./routes/financialRoutes'));
+app.use('/api/discipline', authenticateToken, auditLog, requireMenu('disiplin'),       require('./routes/disciplineRoutes'));
+app.use('/api/leaves',     authenticateToken, auditLog, requireMenu('cuti'),           require('./routes/leaveRoutes'));
+app.use('/api/loans',      authenticateToken, auditLog, requireMenu('pinjaman'),       require('./routes/loanRoutes'));
+app.use('/api/claims',     authenticateToken, auditLog, requireMenu('klaim'),          require('./routes/claimsRoutes'));
+app.use('/api/outlet-activity', authenticateToken, auditLog, requireMenu('aktivitas_outlet'), require('./routes/outletActivityRoutes'));
+app.use('/api/assets',          authenticateToken, auditLog, requireMenu('assets'),           require('./routes/assetRoutes'));
 const { mobileRouter, legacyAliasRouter } = require('./routes/mobileRoutes');
 app.use('/api/mobile',          mobileRouter);
 app.use('/api',                 legacyAliasRouter); // Backward-compatible aliases (e.g. /api/master-data, /api/sync/*)

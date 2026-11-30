@@ -34,6 +34,11 @@ export default function OutletActivity() {
     notes: '',
     action_plan: '',
     staff_present: '',
+    needs_action: false,
+    action_task: '',
+    action_assigned_to: '',
+    action_priority: 'Medium',
+    action_due_date: '',
   }), [branches]);
 
   const [selectedDate, setSelectedDate] = useState(getTodayStr);
@@ -58,6 +63,16 @@ export default function OutletActivity() {
   const [editingVisit, setEditingVisit] = useState(null);
   const [visitSubmitting, setVisitSubmitting] = useState(false);
 
+  // Visit Detail Pop-up Modal State
+  const [showVisitDetailModal, setShowVisitDetailModal] = useState(false);
+  const [visitDetailData, setVisitDetailData] = useState(null);
+  const [visitDetailLoading, setVisitDetailLoading] = useState(false);
+  const [quickActionForm, setQuickActionForm] = useState({ task_description: '', assigned_to: '', priority: 'Medium', due_date: '' });
+  const [addingQuickAction, setAddingQuickAction] = useState(false);
+  const [completingActionId, setCompletingActionId] = useState(null);
+  const [completeByInput, setCompleteByInput] = useState('');
+  const [completeNotesInput, setCompleteNotesInput] = useState('');
+
   // Visit Form State
   const [visitForm, setVisitForm] = useState(() => ({
     branch_id: '',
@@ -73,6 +88,11 @@ export default function OutletActivity() {
     notes: '',
     action_plan: '',
     staff_present: '',
+    needs_action: false,
+    action_task: '',
+    action_assigned_to: '',
+    action_priority: 'Medium',
+    action_due_date: '',
   }));
   const [visitFiles, setVisitFiles] = useState([]);
 
@@ -482,6 +502,75 @@ export default function OutletActivity() {
     }
   };
 
+  // Open Visit Detail Pop-up Modal (with linked Actions & Activity Logs)
+  const openVisitDetail = async (visit) => {
+    setShowVisitDetailModal(true);
+    setVisitDetailLoading(true);
+    setVisitDetailData({ ...visit, action_items: [], incidents: [], activity_logs: [] });
+    setCompletingActionId(null);
+    setCompleteByInput('');
+    setCompleteNotesInput('');
+    setQuickActionForm({ task_description: '', assigned_to: '', priority: 'Medium', due_date: '' });
+    try {
+      const res = await outletActivityApi.getVisitById(visit.id);
+      if (res.success && res.data) {
+        setVisitDetailData(res.data);
+      }
+    } catch (err) {
+      console.error('Error loading visit detail:', err);
+    } finally {
+      setVisitDetailLoading(false);
+    }
+  };
+
+  const handleAddQuickAction = async (e) => {
+    e.preventDefault();
+    if (!visitDetailData || !quickActionForm.task_description.trim()) return;
+    setAddingQuickAction(true);
+    try {
+      const res = await outletActivityApi.createActionItem({
+        branch_id: visitDetailData.branch_id,
+        visit_id: visitDetailData.id,
+        task_description: quickActionForm.task_description.trim(),
+        assigned_to: quickActionForm.assigned_to.trim(),
+        priority: quickActionForm.priority,
+        due_date: quickActionForm.due_date || null,
+      });
+      if (res.success) {
+        showToast('Action / Tindak lanjut berhasil ditambahkan.');
+        setQuickActionForm({ task_description: '', assigned_to: '', priority: 'Medium', due_date: '' });
+        await openVisitDetail(visitDetailData);
+        fetchVisits();
+      }
+    } catch (err) {
+      alert(err.message || 'Gagal menambah action.');
+    } finally {
+      setAddingQuickAction(false);
+    }
+  };
+
+  const handleConfirmCompleteAction = async (item) => {
+    try {
+      const res = await outletActivityApi.updateActionItem(item.id, {
+        status: 'Done',
+        completed_by: completeByInput.trim() || undefined,
+        completion_notes: completeNotesInput.trim() || undefined,
+      });
+      if (res.success) {
+        showToast(res.message || 'Action ditandai selesai ✅');
+        setCompletingActionId(null);
+        setCompleteByInput('');
+        setCompleteNotesInput('');
+        if (visitDetailData) await openVisitDetail(visitDetailData);
+        fetchVisits();
+        if (activeTab === 'actions') fetchActionItems();
+        if (activeTab === 'logs') fetchActivityLogs();
+      }
+    } catch (err) {
+      alert(err.message || 'Gagal menyelesaikan action.');
+    }
+  };
+
   // Open Edit Visit Modal
   const openEditVisit = (v) => {
     setEditingVisit(v);
@@ -499,6 +588,11 @@ export default function OutletActivity() {
       notes: v.notes || '',
       action_plan: v.action_plan || '',
       staff_present: v.staff_present || '',
+      needs_action: Boolean(v.needs_action) || Number(v.action_total_count || 0) > 0,
+      action_task: '',
+      action_assigned_to: '',
+      action_priority: 'Medium',
+      action_due_date: '',
     });
     setVisitFiles([]);
     setShowVisitModal(true);
@@ -1100,8 +1194,18 @@ export default function OutletActivity() {
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              {visits.map(v => (
-                <div key={v.id} className="card" style={{ padding: '16px' }}>
+              {visits.map(v => {
+                const totalAct = Number(v.action_total_count || 0);
+                const doneAct = Number(v.action_done_count || 0);
+                const pendingAct = Number(v.action_pending_count || 0);
+                const needsAct = Boolean(v.needs_action) || totalAct > 0;
+                return (
+                <div
+                  key={v.id}
+                  className="card"
+                  onClick={() => openVisitDetail(v)}
+                  style={{ padding: '16px', cursor: 'pointer', transition: 'border-color 0.15s ease' }}
+                >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '8px' }}>
                     <div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -1119,6 +1223,35 @@ export default function OutletActivity() {
                         }}>
                           {v.status === 'Completed' ? 'Selesai' : 'Rencana'}
                         </span>
+                        {needsAct ? (
+                          <span style={{
+                            fontSize: '10.5px',
+                            fontWeight: 700,
+                            padding: '2px 8px',
+                            borderRadius: '6px',
+                            background: pendingAct > 0 || totalAct === 0 ? 'rgba(245,158,11,0.16)' : 'var(--color-success-bg)',
+                            color: pendingAct > 0 || totalAct === 0 ? 'var(--color-warning)' : 'var(--color-success)',
+                            border: `1px solid ${pendingAct > 0 || totalAct === 0 ? 'rgba(245,158,11,0.35)' : 'rgba(16,185,129,0.35)'}`,
+                          }}>
+                            {totalAct === 0
+                              ? '⚡ Perlu Action'
+                              : pendingAct > 0
+                                ? `⚡ Perlu Action (${doneAct}/${totalAct} Selesai)`
+                                : `✅ Action Selesai (${doneAct}/${totalAct})`}
+                          </span>
+                        ) : (
+                          <span style={{
+                            fontSize: '10.5px',
+                            fontWeight: 600,
+                            padding: '2px 8px',
+                            borderRadius: '6px',
+                            background: 'var(--bg-secondary)',
+                            color: 'var(--text-muted)',
+                            border: '1px solid var(--border-color)',
+                          }}>
+                            📄 Laporan Saja
+                          </span>
+                        )}
                       </div>
 
                       <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '4px' }}>
@@ -1129,7 +1262,7 @@ export default function OutletActivity() {
                       </div>
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }} onClick={(e) => e.stopPropagation()}>
                       {v.overall_score > 0 && (
                         <div style={{
                           background: v.overall_score >= 85 ? 'var(--color-success-bg)' : 'var(--color-warning-bg)',
@@ -1143,6 +1276,23 @@ export default function OutletActivity() {
                           {v.overall_score}/100
                         </div>
                       )}
+
+                      <button
+                        type="button"
+                        onClick={() => openVisitDetail(v)}
+                        style={{
+                          background: 'rgba(139, 92, 246, 0.14)',
+                          border: '1px solid rgba(139, 92, 246, 0.35)',
+                          color: 'var(--color-primary)',
+                          borderRadius: '6px',
+                          padding: '6px 10px',
+                          cursor: 'pointer',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                        }}
+                      >
+                        👁️ Detail & Action
+                      </button>
 
                       <button
                         type="button"
@@ -1227,7 +1377,7 @@ export default function OutletActivity() {
 
                   {/* Photos */}
                   {v.photos && v.photos.length > 0 && (
-                    <div style={{ marginTop: '10px', display: 'flex', gap: '8px', overflowX: 'auto' }}>
+                    <div style={{ marginTop: '10px', display: 'flex', gap: '8px', overflowX: 'auto' }} onClick={(e) => e.stopPropagation()}>
                       {v.photos.map((photo, pIdx) => (
                         <a
                           key={pIdx}
@@ -1245,7 +1395,8 @@ export default function OutletActivity() {
                     </div>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -1606,6 +1757,13 @@ export default function OutletActivity() {
                       <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
                         PIC: <strong>{item.assigned_to || 'Tidak ada'}</strong> • Target: <strong>{item.due_date || 'Fleksibel'}</strong>
                       </div>
+                      {item.status === 'Done' && item.completed_by && (
+                        <div style={{ fontSize: '11.5px', color: 'var(--color-success)', marginTop: '3px', fontWeight: 600 }}>
+                          ✅ Diselesaikan oleh: <strong>{item.completed_by}</strong>
+                          {item.completed_at ? ` · ${new Date(item.completed_at).toLocaleString('id-ID')}` : ''}
+                          {item.completion_notes ? ` — "${item.completion_notes}"` : ''}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -2220,6 +2378,98 @@ export default function OutletActivity() {
                 />
               </div>
 
+              {/* Pilihan Tipe Kunjungan: Laporan Saja vs Perlu Action */}
+              <div style={{ marginBottom: '14px', padding: '12px', borderRadius: '10px', background: 'var(--bg-hover)', border: '1px solid var(--border-color)' }}>
+                <label style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: '8px' }}>
+                  Tipe Tindak Lanjut Kunjungan *
+                </label>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setVisitForm({ ...visitForm, needs_action: false })}
+                    style={{
+                      padding: '9px 12px',
+                      borderRadius: '8px',
+                      border: !visitForm.needs_action ? '1.5px solid var(--primary)' : '1px solid var(--border-color)',
+                      background: !visitForm.needs_action ? 'rgba(139,92,246,0.14)' : 'var(--bg-surface)',
+                      color: !visitForm.needs_action ? 'var(--color-primary)' : 'var(--text-secondary)',
+                      fontWeight: 700,
+                      fontSize: '12.5px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    📄 Laporan Saja
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVisitForm({ ...visitForm, needs_action: true })}
+                    style={{
+                      padding: '9px 12px',
+                      borderRadius: '8px',
+                      border: visitForm.needs_action ? '1.5px solid #f59e0b' : '1px solid var(--border-color)',
+                      background: visitForm.needs_action ? 'rgba(245,158,11,0.16)' : 'var(--bg-surface)',
+                      color: visitForm.needs_action ? 'var(--color-warning)' : 'var(--text-secondary)',
+                      fontWeight: 700,
+                      fontSize: '12.5px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    ⚡ Perlu Action / Tindak Lanjut
+                  </button>
+                </div>
+
+                {visitForm.needs_action && !editingVisit && (
+                  <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px dashed var(--border-color)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div>
+                      <label style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>
+                        Deskripsi Action yang Harus Dikerjakan *
+                      </label>
+                      <input
+                        type="text"
+                        required={visitForm.needs_action}
+                        value={visitForm.action_task}
+                        onChange={(e) => setVisitForm({ ...visitForm, action_task: e.target.value, action_plan: e.target.value })}
+                        placeholder="Contoh: Tambal lubang depan outlet / ganti banner rusak"
+                        style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', background: 'var(--bg-surface)', border: '1px solid var(--border-color)', color: 'var(--text-primary)', fontSize: '13px', boxSizing: 'border-box' }}
+                      />
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '8px' }}>
+                      <div>
+                        <label style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Ditugaskan ke (PIC)</label>
+                        <input
+                          type="text"
+                          value={visitForm.action_assigned_to}
+                          onChange={(e) => setVisitForm({ ...visitForm, action_assigned_to: e.target.value })}
+                          placeholder="Contoh: Tim GA / Teknisi"
+                          style={{ width: '100%', padding: '7px 10px', borderRadius: '8px', background: 'var(--bg-surface)', border: '1px solid var(--border-color)', color: 'var(--text-primary)', fontSize: '12.5px', boxSizing: 'border-box' }}
+                        />
+                      </div>
+                      <div>
+                        <label style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Prioritas</label>
+                        <select
+                          value={visitForm.action_priority}
+                          onChange={(e) => setVisitForm({ ...visitForm, action_priority: e.target.value })}
+                          style={{ width: '100%', padding: '7px 10px', borderRadius: '8px', background: 'var(--bg-surface)', border: '1px solid var(--border-color)', color: 'var(--text-primary)', fontSize: '12.5px', boxSizing: 'border-box' }}
+                        >
+                          <option value="High">High (Segera)</option>
+                          <option value="Medium">Medium</option>
+                          <option value="Low">Low</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>Target Selesai</label>
+                        <input
+                          type="date"
+                          value={visitForm.action_due_date}
+                          onChange={(e) => setVisitForm({ ...visitForm, action_due_date: e.target.value })}
+                          style={{ width: '100%', padding: '7px 10px', borderRadius: '8px', background: 'var(--bg-surface)', border: '1px solid var(--border-color)', color: 'var(--text-primary)', fontSize: '12.5px', boxSizing: 'border-box' }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <div style={{ marginBottom: '14px' }}>
                 <label style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', display: 'block', marginBottom: '4px' }}>
                   Rencana Tindak Lanjut (Action Plan)
@@ -2633,6 +2883,288 @@ export default function OutletActivity() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* ─────────────────────────────────────────────────────────────
+          MODAL: POP-UP DETAIL KARTU KUNJUNGAN + ACTION + LOG AKTIVITAS
+      ─────────────────────────────────────────────────────────────── */}
+      {showVisitDetailModal && visitDetailData && createPortal(
+        <div
+          style={{
+            position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)',
+            backdropFilter: 'blur(4px)', display: 'flex', justifyContent: 'center',
+            alignItems: 'center', zIndex: 3050, padding: '16px', overscrollBehavior: 'contain'
+          }}
+          onClick={() => setShowVisitDetailModal(false)}
+        >
+          <div
+            className="card"
+            style={{ width: '100%', maxWidth: '720px', maxHeight: '90vh', overflowY: 'auto', background: 'var(--bg-surface-opaque)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', marginBottom: '14px', paddingBottom: '12px', borderBottom: '1px solid var(--border-color)' }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: 'var(--text-primary)' }}>
+                    🏢 {visitDetailData.branch_name}
+                  </h2>
+                  <code style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>{visitDetailData.branch_code}</code>
+                  <span style={{
+                    fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '6px',
+                    background: visitDetailData.needs_action ? 'rgba(245,158,11,0.16)' : 'var(--bg-secondary)',
+                    color: visitDetailData.needs_action ? 'var(--color-warning)' : 'var(--text-muted)',
+                  }}>
+                    {visitDetailData.needs_action ? '⚡ Perlu Action' : '📄 Laporan Saja'}
+                  </span>
+                </div>
+                <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                  📅 <strong>{visitDetailData.visit_date}</strong> {visitDetailData.visit_time ? `(${visitDetailData.visit_time} WIB)` : ''} · Petugas: <strong>{visitDetailData.visitor_name}</strong>
+                </div>
+                <div style={{ fontSize: '12.5px', color: 'var(--primary)', marginTop: '2px' }}>
+                  🎯 Fokus: <strong>{visitDetailData.purpose}</strong>
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                {visitDetailData.overall_score > 0 && (
+                  <div style={{
+                    background: visitDetailData.overall_score >= 85 ? 'var(--color-success-bg)' : 'var(--color-warning-bg)',
+                    border: `1px solid ${visitDetailData.overall_score >= 85 ? 'var(--color-success)' : 'var(--color-warning)'}`,
+                    color: visitDetailData.overall_score >= 85 ? 'var(--color-success)' : 'var(--color-warning)',
+                    fontWeight: 800, fontSize: '14px', padding: '5px 11px', borderRadius: '8px',
+                  }}>
+                    {visitDetailData.overall_score}/100
+                  </div>
+                )}
+                <button type="button" onClick={() => setShowVisitDetailModal(false)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', fontSize: '20px', cursor: 'pointer' }}>✕</button>
+              </div>
+            </div>
+
+            {visitDetailLoading ? (
+              <div style={{ textAlign: 'center', padding: '32px', color: 'var(--text-muted)' }}>Memuat detail kunjungan & log...</div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                {/* Skor Audit */}
+                {(visitDetailData.score_cleanliness > 0 || visitDetailData.score_security > 0 || visitDetailData.score_display > 0 || visitDetailData.score_sop > 0) && (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '8px' }}>
+                    {[
+                      { label: '🧹 Kebersihan', val: visitDetailData.score_cleanliness },
+                      { label: '🔒 Keamanan', val: visitDetailData.score_security },
+                      { label: '🛍️ Display', val: visitDetailData.score_display },
+                      { label: '👥 SOP', val: visitDetailData.score_sop },
+                    ].map((sc) => (
+                      <div key={sc.label} style={{ background: 'var(--bg-hover)', padding: '8px 12px', borderRadius: '9px', border: '1px solid var(--border-color)' }}>
+                        <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{sc.label}</div>
+                        <div style={{ fontSize: '16px', fontWeight: 800, color: 'var(--text-primary)', marginTop: '2px' }}>{sc.val || 0}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Catatan & Staf Hadir */}
+                <div style={{ background: 'var(--bg-hover)', padding: '12px 14px', borderRadius: '10px', border: '1px solid var(--border-color)' }}>
+                  <div style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '4px' }}>📝 CATATAN & TEMUAN LAPANGAN</div>
+                  <div style={{ fontSize: '13.5px', color: 'var(--text-primary)', whiteSpace: 'pre-wrap' }}>
+                    {visitDetailData.notes || 'Tidak ada catatan.'}
+                  </div>
+                  {visitDetailData.staff_present && (
+                    <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '8px' }}>
+                      👥 <strong>Staf Bertugas:</strong> {visitDetailData.staff_present}
+                    </div>
+                  )}
+                  {visitDetailData.action_plan && (
+                    <div style={{ fontSize: '12.5px', color: 'var(--color-warning)', marginTop: '6px' }}>
+                      ↳ <strong>Rencana Lanjutan:</strong> {visitDetailData.action_plan}
+                    </div>
+                  )}
+                </div>
+
+                {/* Foto Dokumentasi */}
+                {Array.isArray(visitDetailData.photos) && visitDetailData.photos.length > 0 && (
+                  <div>
+                    <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '6px' }}>📸 Foto Dokumentasi ({visitDetailData.photos.length})</div>
+                    <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                      {visitDetailData.photos.map((photo, idx) => (
+                        <a key={idx} href={outletActivityApi.getPhotoUrl(photo)} target="_blank" rel="noreferrer">
+                          <img
+                            src={outletActivityApi.getPhotoUrl(photo)}
+                            alt={`Foto ${idx + 1}`}
+                            style={{ width: '110px', height: '110px', objectFit: 'cover', borderRadius: '10px', border: '1px solid var(--border-color)' }}
+                          />
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Daftar Action / Tindak Lanjut Kunjungan Ini */}
+                <div style={{ background: 'var(--bg-hover)', padding: '14px', borderRadius: '12px', border: '1px solid var(--border-color)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '6px' }}>
+                    <strong style={{ fontSize: '13.5px', color: 'var(--text-primary)' }}>
+                      ⚡ Action / Tindak Lanjut ({(visitDetailData.action_items || []).length})
+                    </strong>
+                  </div>
+
+                  {(!visitDetailData.action_items || visitDetailData.action_items.length === 0) ? (
+                    <div style={{ fontSize: '12.5px', color: 'var(--text-muted)', marginBottom: '12px' }}>
+                      Belum ada tugas action untuk kunjungan ini. Anda bisa menambahkannya di bawah jika diperlukan.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '12px' }}>
+                      {visitDetailData.action_items.map((act) => (
+                        <div key={act.id} style={{ padding: '10px 12px', borderRadius: '9px', background: 'var(--bg-surface)', border: '1px solid var(--border-color)' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px', flexWrap: 'wrap' }}>
+                            <div style={{ flex: 1 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                <span style={{
+                                  fontSize: '10.5px', fontWeight: 800, padding: '2px 7px', borderRadius: '5px',
+                                  background: act.status === 'Done' ? 'var(--color-success-bg)' : 'rgba(245,158,11,0.16)',
+                                  color: act.status === 'Done' ? 'var(--color-success)' : 'var(--color-warning)',
+                                }}>
+                                  {act.status === 'Done' ? '✅ Selesai' : '⏳ Belum Selesai'}
+                                </span>
+                                <span style={{ fontSize: '10.5px', fontWeight: 700, color: 'var(--text-muted)' }}>
+                                  Prioritas: {act.priority || 'Medium'}
+                                </span>
+                              </div>
+                              <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '4px', textDecoration: act.status === 'Done' ? 'line-through' : 'none' }}>
+                                {act.task_description}
+                              </div>
+                              <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                                PIC: <strong>{act.assigned_to || '-'}</strong> · Target: <strong>{act.due_date || 'Fleksibel'}</strong>
+                              </div>
+                              {act.status === 'Done' && (
+                                <div style={{ fontSize: '12px', color: 'var(--color-success)', fontWeight: 600, marginTop: '4px' }}>
+                                  👤 Diselesaikan oleh: <strong>{act.completed_by || 'System'}</strong>
+                                  {act.completed_at ? ` · ${new Date(act.completed_at).toLocaleString('id-ID')}` : ''}
+                                  {act.completion_notes ? ` — "${act.completion_notes}"` : ''}
+                                </div>
+                              )}
+                            </div>
+
+                            {act.status !== 'Done' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCompletingActionId(completingActionId === act.id ? null : act.id);
+                                  setCompleteByInput(localStorage.getItem('auth_username') || '');
+                                  setCompleteNotesInput('');
+                                }}
+                                style={{ padding: '6px 11px', borderRadius: '7px', border: 'none', background: '#10b981', color: '#fff', fontSize: '12px', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
+                              >
+                                ✓ Selesaikan Action
+                              </button>
+                            )}
+                          </div>
+
+                          {/* Form Konfirmasi Siapa yang Menyelesaikan */}
+                          {completingActionId === act.id && (
+                            <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px dashed var(--border-color)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '8px' }}>
+                                <input
+                                  type="text"
+                                  value={completeByInput}
+                                  onChange={(e) => setCompleteByInput(e.target.value)}
+                                  placeholder="Diselesaikan oleh siapa? (kosongkan = akun Anda)"
+                                  style={{ padding: '7px 10px', borderRadius: '7px', border: '1px solid var(--border-color)', background: 'var(--bg-secondary)', color: 'var(--text-primary)', fontSize: '12.5px' }}
+                                />
+                                <input
+                                  type="text"
+                                  value={completeNotesInput}
+                                  onChange={(e) => setCompleteNotesInput(e.target.value)}
+                                  placeholder="Catatan penyelesaian (opsional)"
+                                  style={{ padding: '7px 10px', borderRadius: '7px', border: '1px solid var(--border-color)', background: 'var(--bg-secondary)', color: 'var(--text-primary)', fontSize: '12.5px' }}
+                                />
+                              </div>
+                              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px' }}>
+                                <button type="button" onClick={() => setCompletingActionId(null)} style={{ padding: '5px 10px', borderRadius: '6px', border: '1px solid var(--border-color)', background: 'var(--bg-secondary)', color: 'var(--text-muted)', fontSize: '12px', cursor: 'pointer' }}>
+                                  Batal
+                                </button>
+                                <button type="button" onClick={() => handleConfirmCompleteAction(act)} style={{ padding: '5px 12px', borderRadius: '6px', border: 'none', background: '#10b981', color: '#fff', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>
+                                  Simpan & Tandai Selesai
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Form Tambah Action Baru langsung di Pop-up Detail */}
+                  <form onSubmit={handleAddQuickAction} style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '10px', borderTop: '1px dashed var(--border-color)' }}>
+                    <div style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)' }}>➕ Tambah Action Baru untuk Kunjungan Ini</div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px' }}>
+                      <input
+                        type="text"
+                        required
+                        value={quickActionForm.task_description}
+                        onChange={(e) => setQuickActionForm((p) => ({ ...p, task_description: e.target.value }))}
+                        placeholder="Deskripsi action / perbaikan..."
+                        style={{ gridColumn: '1 / -1', padding: '8px 10px', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--bg-surface)', color: 'var(--text-primary)', fontSize: '12.5px' }}
+                      />
+                      <input
+                        type="text"
+                        value={quickActionForm.assigned_to}
+                        onChange={(e) => setQuickActionForm((p) => ({ ...p, assigned_to: e.target.value }))}
+                        placeholder="Ditugaskan ke (PIC)"
+                        style={{ padding: '7px 10px', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--bg-surface)', color: 'var(--text-primary)', fontSize: '12px' }}
+                      />
+                      <select
+                        value={quickActionForm.priority}
+                        onChange={(e) => setQuickActionForm((p) => ({ ...p, priority: e.target.value }))}
+                        style={{ padding: '7px 10px', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--bg-surface)', color: 'var(--text-primary)', fontSize: '12px' }}
+                      >
+                        <option value="High">High</option>
+                        <option value="Medium">Medium</option>
+                        <option value="Low">Low</option>
+                      </select>
+                      <button
+                        type="submit"
+                        disabled={addingQuickAction}
+                        style={{ padding: '7px 14px', borderRadius: '8px', border: 'none', background: 'var(--primary)', color: '#fff', fontWeight: 700, fontSize: '12px', cursor: 'pointer' }}
+                      >
+                        {addingQuickAction ? 'Menambah...' : '+ Tambah Action'}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+
+                {/* Riwayat Log Aktivitas Kunjungan & Action Ini */}
+                <div>
+                  <div style={{ fontSize: '12.5px', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '8px' }}>
+                    📜 Log Riwayat Aktivitas Kunjungan Ini ({(visitDetailData.activity_logs || []).length})
+                  </div>
+                  {(!visitDetailData.activity_logs || visitDetailData.activity_logs.length === 0) ? (
+                    <div style={{ fontSize: '12px', color: 'var(--text-muted)', padding: '12px', background: 'var(--bg-hover)', borderRadius: '8px' }}>
+                      Belum ada riwayat log tercatat.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '220px', overflowY: 'auto' }}>
+                      {visitDetailData.activity_logs.map((lg) => (
+                        <div key={lg.id} style={{ padding: '8px 12px', borderRadius: '8px', background: 'var(--bg-hover)', border: '1px solid var(--border-color)', fontSize: '12px' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                            <span style={{ fontWeight: 800, color: lg.action_type === 'Selesai' ? 'var(--color-success)' : 'var(--color-primary)' }}>
+                              [{lg.action_type}] {lg.entity_code}
+                            </span>
+                            <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                              {lg.created_at ? new Date(lg.created_at).toLocaleString('id-ID') : '-'}
+                            </span>
+                          </div>
+                          <div style={{ color: 'var(--text-secondary)', marginTop: '3px' }}>{lg.summary}</div>
+                          <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                            👤 Oleh: <strong style={{ color: 'var(--text-primary)' }}>{lg.performed_by}</strong>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>,
         document.body

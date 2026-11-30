@@ -103,6 +103,11 @@ export const authApi = {
   login: (credentials) => api.post('/login', credentials),
 
   /**
+   * Fetch current authenticated user's profile, role name, and live menu permissions.
+   */
+  me: () => api.get('/auth/me'),
+
+  /**
    * Change the password of the currently authenticated administrator.
    * @param {Object} data - Password change data.
    * @param {string} data.oldPassword - The current password.
@@ -618,8 +623,19 @@ export const adminApi = {
   list: () => api.get('/admins'),
   create: (data) => api.post('/admins', data),
   updateRole: (id, role) => api.put(`/admins/${id}/role`, { role }),
+  resetPassword: (id, newPassword) => api.put(`/admins/${id}/reset-password`, { newPassword }),
   revokeSessions: (id) => api.post(`/admins/${id}/revoke-sessions`, {}),
   delete: (id) => api.delete(`/admins/${id}`),
+};
+
+/**
+ * --- CUSTOM ROLE & MENU PERMISSION API (master only) ---
+ */
+export const roleApi = {
+  list: () => api.get('/roles'),
+  create: (data) => api.post('/roles', data),
+  update: (code, data) => api.put(`/roles/${encodeURIComponent(code)}`, data),
+  delete: (code) => api.delete(`/roles/${encodeURIComponent(code)}`),
 };
 
 /**

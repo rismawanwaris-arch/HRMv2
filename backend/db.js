@@ -74,6 +74,93 @@ async function initDb() {
     await query.run("ALTER TABLE admins ADD COLUMN role TEXT NOT NULL DEFAULT 'master'").catch(() => {});
     await query.run('ALTER TABLE admins ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1').catch(() => {});
 
+    // 0.05 Custom Roles & Menu Permissions table (Dynamic RBAC)
+    await query.run(`
+      CREATE TABLE IF NOT EXISTS roles (
+        code TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT,
+        color TEXT NOT NULL DEFAULT '#6366f1',
+        is_system INTEGER NOT NULL DEFAULT 0,
+        permissions_json TEXT NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    const defaultRoles = [
+      {
+        code: 'master',
+        name: 'Master',
+        description: 'Akses penuh ke seluruh menu, pengaturan sistem, dan manajemen user/level.',
+        color: '#7c3aed',
+        is_system: 1,
+        permissions: [
+          'dashboard', 'karyawan', 'cabang', 'aktivitas_outlet', 'assets', 'absensi',
+          'payroll', 'disiplin', 'cuti', 'pinjaman', 'klaim', 'laporan',
+          'rekrutmen', 'dropdown_settings', 'settings', 'user_management'
+        ],
+      },
+      {
+        code: 'admin',
+        name: 'Admin',
+        description: 'Admin operasional & SDM dengan akses luas (dapat dikustomisasi Master).',
+        color: '#2563eb',
+        is_system: 0,
+        permissions: [
+          'dashboard', 'karyawan', 'cabang', 'aktivitas_outlet', 'assets', 'absensi',
+          'disiplin', 'cuti', 'klaim', 'rekrutmen', 'dropdown_settings'
+        ],
+      },
+      {
+        code: 'hr',
+        name: 'HR',
+        description: 'Tim HR untuk rekrutmen, data karyawan, absensi, cuti, disiplin & klaim.',
+        color: '#0d9488',
+        is_system: 0,
+        permissions: [
+          'dashboard', 'karyawan', 'cabang', 'absensi', 'disiplin', 'cuti', 'klaim', 'rekrutmen'
+        ],
+      },
+      {
+        code: 'finance',
+        name: 'Admin Finance',
+        description: 'Pengelolaan karyawan, cabang, payroll, pinjaman, dan laporan keuangan.',
+        color: '#10b981',
+        is_system: 1,
+        permissions: [
+          'dashboard', 'karyawan', 'cabang', 'absensi', 'payroll', 'laporan',
+          'disiplin', 'cuti', 'pinjaman', 'klaim', 'aktivitas_outlet', 'assets'
+        ],
+      },
+      {
+        code: 'staff',
+        name: 'Admin Staff',
+        description: 'Tim lapangan/GA untuk absensi, cuti, klaim, aktivitas outlet, aset & rekrutmen.',
+        color: '#3b82f6',
+        is_system: 1,
+        permissions: [
+          'dashboard', 'absensi', 'cuti', 'klaim', 'aktivitas_outlet', 'assets', 'rekrutmen'
+        ],
+      },
+      {
+        code: 'frontliner',
+        name: 'Frontliner',
+        description: 'Akses operasional dasar untuk frontliner outlet (absensi, cuti, klaim, aktivitas).',
+        color: '#f59e0b',
+        is_system: 0,
+        permissions: [
+          'dashboard', 'absensi', 'cuti', 'klaim', 'aktivitas_outlet', 'assets'
+        ],
+      },
+    ];
+    for (const r of defaultRoles) {
+      await query.run(
+        `INSERT OR IGNORE INTO roles (code, name, description, color, is_system, permissions_json)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [r.code, r.name, r.description, r.color, r.is_system, JSON.stringify(r.permissions)]
+      );
+    }
+
     // 0.1 Active mobile sessions table (per-device tracking, idle timeout, remote revoke)
     await query.run(`
       CREATE TABLE IF NOT EXISTS mobile_sessions (
@@ -840,6 +927,10 @@ async function initDb() {
     `);
     await query.run('CREATE INDEX IF NOT EXISTS idx_actions_branch ON outlet_action_items(branch_id)').catch(() => {});
     await query.run('CREATE INDEX IF NOT EXISTS idx_actions_status ON outlet_action_items(status)').catch(() => {});
+    // Migrations for visit needs_action flag & action item completion tracking
+    await query.run('ALTER TABLE outlet_visits ADD COLUMN needs_action INTEGER NOT NULL DEFAULT 0').catch(() => {});
+    await query.run('ALTER TABLE outlet_action_items ADD COLUMN completed_by TEXT').catch(() => {});
+    await query.run('ALTER TABLE outlet_action_items ADD COLUMN completed_at DATETIME').catch(() => {});
 
     // Outlet Assets & Inventory (Inventaris Cabang & Manajemen Aset GA)
     await query.run(`

@@ -21,7 +21,7 @@ function Login({ onLogin, setView }) {
       setLoading(true);
       const data = await authApi.login({ username: trimmedUser, password });
       if (data.success) {
-        onLogin(data.token, data.username, data.role || 'master');
+        onLogin(data.token, data.username, data.role || 'master', data.menu_permissions || null, data.role_name || null);
       } else {
         setError(data.message || 'Login gagal.');
       }

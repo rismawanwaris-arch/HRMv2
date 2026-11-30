@@ -1,6 +1,6 @@
 const { query } = require('../db');
 const { outletPhotosDir, cleanupUploadedFiles } = require('../utils/helpers');
-const { buildFieldDiff, logActivity } = require('../utils/activityLogger');
+const { buildFieldDiff, logActivity, formatActor } = require('../utils/activityLogger');
 const fs = require('fs');
 const path = require('path');
 
@@ -250,7 +250,10 @@ exports.getVisits = async (req, res) => {
   try {
     const { branch_id, date, month, status, limit, offset } = req.query;
     let sql = `
-      SELECT v.*, b.name as branch_name, b.code as branch_code, b.city as branch_city, b.address as branch_address
+      SELECT v.*, b.name as branch_name, b.code as branch_code, b.city as branch_city, b.address as branch_address,
+             (SELECT COUNT(*) FROM outlet_action_items ai WHERE ai.visit_id = v.id) as action_total_count,
+             (SELECT COUNT(*) FROM outlet_action_items ai WHERE ai.visit_id = v.id AND ai.status = 'Done') as action_done_count,
+             (SELECT COUNT(*) FROM outlet_action_items ai WHERE ai.visit_id = v.id AND ai.status != 'Done') as action_pending_count
       FROM outlet_visits v
       JOIN branches b ON v.branch_id = b.id
       WHERE 1=1
@@ -328,14 +331,42 @@ exports.getVisitDetail = async (req, res) => {
       [id]
     );
 
+    const actionIds = actionItems.map((a) => a.id).filter(Boolean);
+    let activityLogs = [];
+    if (actionIds.length > 0) {
+      const ph = actionIds.map(() => '?').join(', ');
+      activityLogs = await query.all(
+        `SELECT l.*, b.name as branch_name
+         FROM outlet_activity_logs l
+         LEFT JOIN branches b ON l.branch_id = b.id
+         WHERE (l.module = 'visit' AND l.entity_id = ?)
+            OR (l.module = 'action_item' AND l.entity_id IN (${ph}))
+         ORDER BY l.id DESC
+         LIMIT 100`,
+        [id, ...actionIds]
+      );
+    } else {
+      activityLogs = await query.all(
+        `SELECT l.*, b.name as branch_name
+         FROM outlet_activity_logs l
+         LEFT JOIN branches b ON l.branch_id = b.id
+         WHERE l.module = 'visit' AND l.entity_id = ?
+         ORDER BY l.id DESC
+         LIMIT 100`,
+        [id]
+      );
+    }
+
     res.json({
       success: true,
       data: {
         ...visit,
+        needs_action: Boolean(visit.needs_action) || actionItems.length > 0,
         photos: visit.photos ? JSON.parse(visit.photos) : [],
         checklist_data: visit.checklist_data ? JSON.parse(visit.checklist_data) : {},
         incidents: incidents.map(i => ({ ...i, photos: i.photos ? JSON.parse(i.photos) : [] })),
-        action_items: actionItems
+        action_items: actionItems,
+        activity_logs: activityLogs,
       }
     });
   } catch (error) {
@@ -406,13 +437,14 @@ exports.createVisit = async (req, res) => {
     }
 
     const visitor = visitor_name?.trim() || req.user?.username || 'Tim HR/GA';
+    const needsActionFlag = (req.body.needs_action === true || req.body.needs_action === 'true' || req.body.needs_action === '1' || req.body.needs_action === 1) ? 1 : 0;
 
     const insertSql = `
       INSERT INTO outlet_visits (
         branch_id, visit_date, visit_time, visitor_name, purpose, status,
         score_cleanliness, score_security, score_display, score_sop, overall_score,
-        checklist_data, notes, action_plan, staff_present, photos
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        checklist_data, notes, action_plan, staff_present, photos, needs_action
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
 
     const result = await query.run(insertSql, [
@@ -431,10 +463,38 @@ exports.createVisit = async (req, res) => {
       notes || null,
       action_plan || null,
       staff_present || null,
-      JSON.stringify(photosList)
+      JSON.stringify(photosList),
+      needsActionFlag
     ]);
 
     const createdId = result.id;
+    let createdActionId = null;
+
+    if (needsActionFlag) {
+      const taskDesc = (req.body.action_task || action_plan || notes || `Tindak lanjut kunjungan: ${purpose}`).toString().trim();
+      const assignedTo = (req.body.action_assigned_to || '').toString().trim() || null;
+      const dueDate = (req.body.action_due_date || '').toString().trim() || null;
+      const priority = (req.body.action_priority || 'Medium').toString().trim() || 'Medium';
+
+      const actRes = await query.run(
+        `INSERT INTO outlet_action_items (
+          branch_id, visit_id, incident_id, task_description, assigned_to, due_date, priority, status
+        ) VALUES (?, ?, NULL, ?, ?, ?, ?, 'Pending')`,
+        [parseInt(branch_id, 10), createdId, taskDesc, assignedTo, dueDate, priority]
+      );
+      createdActionId = actRes.id;
+
+      await logActivity({
+        module: 'action_item',
+        entityId: createdActionId,
+        entityCode: `PR-${createdActionId}`,
+        entityTitle: taskDesc,
+        branchId: parseInt(branch_id, 10),
+        actionType: 'Penambahan',
+        user: req.user,
+        summary: `Action otomatis dari kunjungan VST-${createdId}: "${taskDesc}" (PIC: ${assignedTo || '-'}, Prioritas: ${priority}).`,
+      });
+    }
 
     await logActivity({
       module: 'visit',
@@ -444,13 +504,16 @@ exports.createVisit = async (req, res) => {
       branchId: parseInt(branch_id, 10),
       actionType: 'Penambahan',
       user: req.user,
-      summary: `Kunjungan outlet (${purpose || '-'}) tanggal ${visit_date}, petugas: ${visitor}, skor rata-rata: ${overallScore}.`,
+      summary: `Kunjungan outlet (${purpose || '-'}) tanggal ${visit_date}, petugas: ${visitor}, tipe: ${needsActionFlag ? 'Perlu Action' : 'Laporan Saja'}, skor: ${overallScore}.`,
     });
 
     res.status(201).json({
       success: true,
-      message: 'Kunjungan outlet berhasil dicatat.',
-      id: createdId
+      message: needsActionFlag
+        ? 'Kunjungan outlet & tugas tindak lanjut (Action) berhasil dicatat.'
+        : 'Kunjungan outlet berhasil dicatat.',
+      id: createdId,
+      action_item_id: createdActionId,
     });
   } catch (error) {
     cleanupUploadedFiles(req.files);
@@ -989,17 +1052,32 @@ exports.createActionItem = async (req, res) => {
 exports.updateActionItem = async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
-    const { task_description, assigned_to, due_date, priority, status, completion_notes } = req.body;
+    const { task_description, assigned_to, due_date, priority, status, completion_notes, completed_by } = req.body;
 
     const existing = await query.get('SELECT * FROM outlet_action_items WHERE id = ?', [id]);
     if (!existing) {
       return res.status(404).json({ success: false, message: 'Data tindak lanjut tidak ditemukan.' });
     }
 
+    const nextStatus = status ?? existing.status;
+    let nextCompletedBy = existing.completed_by || null;
+    let nextCompletedAt = existing.completed_at || null;
+    if (nextStatus === 'Done') {
+      if (existing.status !== 'Done' || completed_by !== undefined) {
+        nextCompletedBy = formatActor(completed_by, req.user);
+      }
+      if (!nextCompletedAt) {
+        nextCompletedAt = new Date().toISOString();
+      }
+    } else if (status && status !== 'Done') {
+      nextCompletedBy = null;
+      nextCompletedAt = null;
+    }
+
     const updateSql = `
       UPDATE outlet_action_items
       SET task_description = ?, assigned_to = ?, due_date = ?, priority = ?,
-          status = ?, completion_notes = ?, updated_at = CURRENT_TIMESTAMP
+          status = ?, completion_notes = ?, completed_by = ?, completed_at = ?, updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
     `;
 
@@ -1008,7 +1086,7 @@ exports.updateActionItem = async (req, res) => {
       assigned_to: assigned_to ?? existing.assigned_to,
       due_date: due_date ?? existing.due_date,
       priority: priority ?? existing.priority,
-      status: status ?? existing.status,
+      status: nextStatus,
       completion_notes: completion_notes ?? existing.completion_notes,
     };
 
@@ -1019,23 +1097,34 @@ exports.updateActionItem = async (req, res) => {
       nextAction.priority,
       nextAction.status,
       nextAction.completion_notes,
+      nextCompletedBy,
+      nextCompletedAt,
       id
     ]);
 
     const actDiff = buildFieldDiff(existing, nextAction, ACTION_ITEM_FIELD_LABELS);
+    const isNowDone = nextStatus === 'Done' && existing.status !== 'Done';
     await logActivity({
       module: 'action_item',
       entityId: id,
       entityCode: `PR-${id}`,
       entityTitle: nextAction.task_description,
       branchId: existing.branch_id,
-      actionType: existing.status !== nextAction.status ? 'Update Status' : 'Edit',
+      actionType: isNowDone ? 'Selesai' : (existing.status !== nextAction.status ? 'Update Status' : 'Edit'),
       user: req.user,
-      summary: actDiff.summary || 'Tindak lanjut diperbarui.',
+      performedBy: isNowDone ? nextCompletedBy : undefined,
+      summary: isNowDone
+        ? `Action diselesaikan oleh ${nextCompletedBy}.${nextAction.completion_notes ? ` Catatan: ${nextAction.completion_notes}` : ''}`
+        : (actDiff.summary || 'Tindak lanjut diperbarui.'),
       changes: actDiff.changes,
     });
 
-    res.json({ success: true, message: 'Status tindak lanjut berhasil diperbarui.' });
+    res.json({
+      success: true,
+      message: isNowDone ? `Action selesai (oleh ${nextCompletedBy}).` : 'Status tindak lanjut berhasil diperbarui.',
+      completed_by: nextCompletedBy,
+      completed_at: nextCompletedAt,
+    });
   } catch (error) {
     console.error('API Error (updateActionItem):', error);
     res.status(500).json({ success: false, message: 'Gagal memperbarui tindak lanjut.' });
