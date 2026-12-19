@@ -20,6 +20,16 @@ Dokumen ini menjadi catatan tunggal setiap perubahan fitur/API di Website & Back
     5. Tambahkan *sliding refresh* ke `POST /mobile/session/refresh` saat sisa token `< 30 menit`.
   - **Panduan Lengkap:** [`docs/FLUTTER_SESSION_MANAGEMENT_GUIDE.md`](./FLUTTER_SESSION_MANAGEMENT_GUIDE.md)
 
+- [ ] **`[OPSIONAL]` Jadwal Jam Kerja Khusus Hari Minggu & Tanggal Spesial (Lebaran/Hari Besar)** *(2026-12-19)*
+  - **Ringkasan:** Backend & Website kini mendukung aturan jam kerja khusus Hari Minggu (`sunday_shift_enabled`, cakupan permanen atau bulan tertentu) serta Tanggal Spesial (`special_work_schedules`, termasuk opsi `is_free_late` / Bebas Telat). Prioritas otomatis: **Tanggal Spesial → Hari Minggu → Normal (Senin–Sabtu)**. `POST /api/mobile/attendance/checkin` **otomatis** memakai jadwal efektif di server tanpa perlu update APK (*100% backward compatible*).
+  - **Yang perlu dilakukan di Flutter (opsional):**
+    1. Tampilkan label `schedule_info.label` dari `GET /api/mobile/attendance/today` di layar Absensi Flutter jika ingin karyawan melihat info jadwal khusus (Minggu/Lebaran) di HP.
+
+- [ ] **`[OPSIONAL]` Absensi 3 Shift Otomatis Khusus Karyawan CS (Pagi 06:30–12:00, Siang 11:30–17:00, Sore 16:30–22:00)** *(2026-12-01)*
+  - **Ringkasan:** Backend & Website kini otomatis mendeteksi karyawan CS (jabatan `CS` / `Customer Service` atau cabang `CS`) dan menerapkan 3 shift (`Pagi` batas `06:30`, `Siang` batas `11:30`, `Sore` batas `16:30`), sedangkan non-CS tetap 2 shift (`Pagi` `06:30`, `Siang` `14:30`). Endpoint `POST /api/mobile/attendance/checkin` sudah menerima `shift: "Sore"` untuk CS, dan `GET /api/mobile/master-data` kini menyertakan `cs_shift_cutoffs` & `cs_shift_schedules` (*backward compatible*).
+  - **Yang perlu dilakukan di Flutter (jika CS absen lewat HP):**
+    1. Tampilkan pilihan 3 shift (`Pagi`, `Siang`, `Sore`) di layar Check-in Absensi saat karyawan yang dipilih berstatus CS (`position` mengandung `CS` atau cabang `CS`).
+
 - [ ] **`[OPSIONAL]` Kunjungan Outlet: Pilihan "Perlu Action / Laporan Saja" & Penyelesaian Action** *(2026-11-30)*
   - **Ringkasan:** Website & Backend kini mendukung flag `needs_action` pada `outlet_visits` (otomatis membuat `outlet_action_items` jika perlu action), pop-up Detail Kunjungan beserta daftar action & log aktivitas, serta pelacakan `completed_by` & `completed_at` saat action diselesaikan. Endpoint `/api/mobile/sync/visit` **tetap 100% *backward compatible*** (`needs_action` default `0`).
   - **Yang perlu dilakukan di Flutter (opsional):**

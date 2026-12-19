@@ -1,0 +1,115 @@
+const { dbReady, login, authed } = require('./helpers');
+const { describe, it, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+
+describe('Sunday & Special Date Custom Work Schedules', () => {
+  let api;
+  let csEmpId;
+  let regEmpId;
+
+  before(async () => {
+    await dbReady();
+    const token = await login('admin', 'admin123');
+    api = authed(token);
+
+    const b = await api.post('/api/branches').send({ code: 'SPC-01', name: 'Outlet Spesial', city: 'Bandung' });
+    const branchId = b.body.data.id;
+
+    const eReg = await api.post('/api/staff').send({
+      name: 'Andi Reguler',
+      branch_id: branchId,
+      position: 'Frontliner',
+      employee_type: 'Frontliner',
+      salary: 3000000,
+    });
+    regEmpId = eReg.body.employeeId;
+
+    const eCs = await api.post('/api/staff').send({
+      name: 'Siti CS',
+      branch_id: branchId,
+      position: 'CS',
+      employee_type: 'Staff',
+      salary: 3000000,
+    });
+    csEmpId = eCs.body.employeeId;
+  });
+
+  after(async () => {
+    await api.put('/api/settings').send({ sunday_shift_enabled: '0', sunday_shift_scope: 'all', sunday_shift_month: '' });
+  });
+
+  it('Sunday custom schedule applies only on Sundays and respects regular vs CS cutoffs', async () => {
+    // Enable Sunday schedule: Regular Pagi 08:00, CS Pagi 07:30
+    const upd = await api.put('/api/settings').send({
+      sunday_shift_enabled: '1',
+      sunday_shift_scope: 'all',
+      sunday_shift_pagi_cutoff: '08:00',
+      sunday_shift_siang_cutoff: '15:00',
+      sunday_cs_pagi_start: '07:30',
+      sunday_cs_pagi_end: '12:30',
+    });
+    assert.equal(upd.status, 200);
+
+    // 2026-12-20 is a Sunday; 2026-12-21 is a Monday
+    const sunDaily = await api.get('/api/attendance/daily?date=2026-12-20');
+    assert.equal(sunDaily.status, 200);
+    assert.equal(sunDaily.body.schedule_info.type, 'sunday');
+    assert.equal(sunDaily.body.cutoffs.pagi, '08:00');
+    assert.equal(sunDaily.body.cs_cutoffs.pagi, '07:30');
+
+    // Regular at 07:45 on Sunday -> Hadir (cutoff 08:00)
+    const regSun = await api.put(`/api/attendance/daily/${regEmpId}/2026-12-20`).send({ shift: 'Pagi', check_in_time: '07:45' });
+    assert.equal(regSun.status, 200);
+    assert.equal(regSun.body.data.status, 'Hadir');
+
+    // CS at 07:45 on Sunday -> Telat (CS Sunday cutoff 07:30)
+    const csSun = await api.put(`/api/attendance/daily/${csEmpId}/2026-12-20`).send({ shift: 'Pagi', check_in_time: '07:45' });
+    assert.equal(csSun.status, 200);
+    assert.equal(csSun.body.data.status, 'Telat');
+
+    // Monday 2026-12-21 uses normal schedule (Regular Pagi cutoff 06:30) -> 07:45 is Telat
+    const monDaily = await api.get('/api/attendance/daily?date=2026-12-21');
+    assert.equal(monDaily.body.schedule_info.type, 'normal');
+    const regMon = await api.put(`/api/attendance/daily/${regEmpId}/2026-12-21`).send({ shift: 'Pagi', check_in_time: '07:45' });
+    assert.equal(regMon.body.data.status, 'Telat');
+  });
+
+  it('Special date (e.g. Lebaran) overrides Sunday schedule and supports is_free_late & monthly filtering', async () => {
+    // 2026-12-27 is a Sunday — add Special Date overriding Sunday with custom cutoff 09:00
+    const sp1 = await api.post('/api/settings/special-schedules').send({
+      date: '2026-12-27',
+      name: 'Hari Raya Khusus',
+      target_group: 'all',
+      is_free_late: false,
+      shift_pagi_cutoff: '09:00',
+      cs_shift_pagi_start: '09:00',
+      cs_shift_pagi_end: '14:00',
+      notes: 'Buka lebih siang',
+    });
+    assert.equal(sp1.status, 201);
+
+    const listDec = await api.get('/api/settings/special-schedules?month=2026-12');
+    assert.equal(listDec.status, 200);
+    assert.ok(listDec.body.data.some((s) => s.date === '2026-12-27'));
+
+    const d27 = await api.get('/api/attendance/daily?date=2026-12-27');
+    assert.equal(d27.body.schedule_info.type, 'special');
+    assert.equal(d27.body.cutoffs.pagi, '09:00');
+
+    // Regular at 08:50 -> Hadir (overrides Sunday 08:00!)
+    const regSp = await api.put(`/api/attendance/daily/${regEmpId}/2026-12-27`).send({ shift: 'Pagi', check_in_time: '08:50' });
+    assert.equal(regSp.body.data.status, 'Hadir');
+
+    // Update special date to is_free_late=true -> even 11:00 is Hadir!
+    const updSp = await api.put(`/api/settings/special-schedules/${sp1.body.data.id}`).send({ is_free_late: true });
+    assert.equal(updSp.status, 200);
+
+    const regFree = await api.put(`/api/attendance/daily/${regEmpId}/2026-12-27`).send({ shift: 'Pagi', check_in_time: '11:00' });
+    assert.equal(regFree.body.data.status, 'Hadir');
+    assert.equal(regFree.body.data.is_late, 0);
+
+    // Delete special schedule
+    const delSp = await api.delete(`/api/settings/special-schedules/${sp1.body.data.id}`);
+    assert.equal(delSp.status, 200);
+  });
+});

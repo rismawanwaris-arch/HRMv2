@@ -61,6 +61,13 @@ function InputHarian({ branches }) {
   const [search, setSearch] = useState('');
   const [rows, setRows] = useState([]);
   const [cutoffs, setCutoffs] = useState({ pagi: '06:30', siang: '14:30' });
+  const [csCutoffs, setCsCutoffs] = useState({ pagi: '06:30', siang: '11:30', sore: '16:30' });
+  const [csSchedules, setCsSchedules] = useState({
+    Pagi: { start: '06:30', end: '12:00' },
+    Siang: { start: '11:30', end: '17:00' },
+    Sore: { start: '16:30', end: '22:00' },
+  });
+  const [scheduleInfo, setScheduleInfo] = useState({ type: 'normal', label: 'Jadwal Normal (Senin–Sabtu)', is_free_late: false, target_group: 'all' });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [edits, setEdits] = useState({});
@@ -83,6 +90,21 @@ function InputHarian({ branches }) {
             pagi: res.cutoffs.pagi || res.cutoffs.morning || '06:30',
             siang: res.cutoffs.siang || res.cutoffs.afternoon || '14:30',
           });
+        }
+        if (res.cs_cutoffs) {
+          setCsCutoffs({
+            pagi: res.cs_cutoffs.pagi || '06:30',
+            siang: res.cs_cutoffs.siang || '11:30',
+            sore: res.cs_cutoffs.sore || '16:30',
+          });
+        }
+        if (res.cs_schedules) {
+          setCsSchedules(res.cs_schedules);
+        }
+        if (res.schedule_info) {
+          setScheduleInfo(res.schedule_info);
+        } else {
+          setScheduleInfo({ type: 'normal', label: 'Jadwal Normal (Senin–Sabtu)', is_free_late: false, target_group: 'all' });
         }
         const init = {};
         for (const r of (res.data || [])) {
@@ -173,10 +195,22 @@ function InputHarian({ branches }) {
     const isSaving = !!saving[emp.id];
     const isBelum = !emp.record_id && !savedStatus;
 
+    const isCs = Boolean(emp.is_cs);
     let previewStatus = e.status || 'Tidak Hadir';
     if (e.check_in_time) {
-      const cutoff = e.shift === 'Siang' ? cutoffs.siang : cutoffs.pagi;
-      previewStatus = e.check_in_time > cutoff ? 'Telat' : 'Hadir';
+      const freeLateApplies =
+        scheduleInfo?.is_free_late &&
+        (scheduleInfo.target_group === 'all' ||
+          (scheduleInfo.target_group === 'cs' && isCs) ||
+          (scheduleInfo.target_group === 'regular' && !isCs));
+      if (freeLateApplies) {
+        previewStatus = 'Hadir';
+      } else {
+        const cutoff = isCs
+          ? (e.shift === 'Sore' ? csCutoffs.sore : e.shift === 'Siang' ? csCutoffs.siang : csCutoffs.pagi)
+          : (e.shift === 'Siang' ? cutoffs.siang : cutoffs.pagi);
+        previewStatus = e.check_in_time > cutoff ? 'Telat' : 'Hadir';
+      }
     }
 
     return (
@@ -186,20 +220,35 @@ function InputHarian({ branches }) {
       }}>
         <td>
           <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{emp.name}</div>
-          <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+          <div style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap', marginTop: '2px' }}>
             <span style={{ background: 'rgba(59,130,246,0.12)', color: '#3b82f6', padding: '1px 6px', borderRadius: '10px', fontSize: '10px', fontWeight: 600 }}>{emp.employee_type}</span>
-            {' '}{emp.position || ''}
+            {isCs && (
+              <span style={{ background: 'rgba(139,92,246,0.16)', color: 'var(--color-primary)', padding: '1px 6px', borderRadius: '10px', fontSize: '10px', fontWeight: 700 }}>
+                CS · 3 Shift
+              </span>
+            )}
+            <span>{emp.position || ''}</span>
           </div>
         </td>
         <td style={{ fontSize: '13px', color: 'var(--text-muted)' }}>{emp.branch_name || '—'}</td>
         <td>
           <select
-            style={{ ...inputS, width: '90px', padding: '5px 8px' }}
+            style={{ ...inputS, width: isCs ? '145px' : '95px', padding: '5px 8px' }}
             value={e.shift || 'Pagi'}
             onChange={ev => set(emp.id, 'shift', ev.target.value)}
           >
-            <option value="Pagi">Pagi</option>
-            <option value="Siang">Siang</option>
+            {isCs ? (
+              <>
+                <option value="Pagi">Pagi ({csSchedules.Pagi?.start || '06:30'}–{csSchedules.Pagi?.end || '12:00'})</option>
+                <option value="Siang">Siang ({csSchedules.Siang?.start || '11:30'}–{csSchedules.Siang?.end || '17:00'})</option>
+                <option value="Sore">Sore ({csSchedules.Sore?.start || '16:30'}–{csSchedules.Sore?.end || '22:00'})</option>
+              </>
+            ) : (
+              <>
+                <option value="Pagi">Pagi</option>
+                <option value="Siang">Siang</option>
+              </>
+            )}
           </select>
         </td>
         <td>
@@ -372,8 +421,38 @@ function InputHarian({ branches }) {
       )}
 
       {/* Shift cutoff info */}
-      <div style={{ marginTop: '12px', fontSize: '12px', color: 'var(--text-muted)' }}>
-        Batas masuk: <strong>Shift Pagi {cutoffs.pagi}</strong> · <strong>Shift Siang {cutoffs.siang}</strong>. Status Hadir/Telat dihitung otomatis dari jam masuk.
+      {scheduleInfo && scheduleInfo.type !== 'normal' && (
+        <div style={{
+          marginTop: '12px',
+          padding: '10px 14px',
+          borderRadius: '10px',
+          background: scheduleInfo.type === 'special' ? 'rgba(236,72,153,0.12)' : 'rgba(245,158,11,0.12)',
+          border: `1px solid ${scheduleInfo.type === 'special' ? 'rgba(236,72,153,0.35)' : 'rgba(245,158,11,0.35)'}`,
+          color: 'var(--text-primary)',
+          fontSize: '12.5px',
+          fontWeight: 600,
+          display: 'flex',
+          alignItems: 'center',
+          gap: '8px',
+          flexWrap: 'wrap',
+        }}>
+          <span>{scheduleInfo.type === 'special' ? '🎉' : '☀️'}</span>
+          <span>Berlaku <strong>{scheduleInfo.label}</strong></span>
+          {scheduleInfo.is_free_late && (
+            <span style={{ padding: '2px 8px', borderRadius: '6px', background: 'var(--color-success-bg)', color: 'var(--color-success)', fontSize: '11px', fontWeight: 700 }}>
+              ✅ Bebas Telat
+            </span>
+          )}
+          {scheduleInfo.notes && <span style={{ color: 'var(--text-muted)', fontWeight: 500 }}>— {scheduleInfo.notes}</span>}
+        </div>
+      )}
+      <div style={{ marginTop: '10px', fontSize: '12px', color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: '3px' }}>
+        <div>
+          Batas masuk Reguler: <strong>Shift Pagi {cutoffs.pagi}</strong> · <strong>Shift Siang {cutoffs.siang}</strong>.
+        </div>
+        <div>
+          Khusus <strong>CS (3 Shift Otomatis)</strong>: <strong>Pagi {csSchedules.Pagi?.start || csCutoffs.pagi}–{csSchedules.Pagi?.end || '12:00'}</strong> · <strong>Siang {csSchedules.Siang?.start || csCutoffs.siang}–{csSchedules.Siang?.end || '17:00'}</strong> · <strong>Sore {csSchedules.Sore?.start || csCutoffs.sore}–{csSchedules.Sore?.end || '22:00'}</strong>. Status Hadir/Telat dihitung otomatis dari jam masuk.
+        </div>
       </div>
     </div>
   );
@@ -514,8 +593,8 @@ function DetailModal({ emp, period, onClose }) {
                     <td style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{formatDate(d.date)}</td>
                     <td>
                       <span style={{
-                        background: d.shift === 'Siang' ? 'rgba(245,158,11,0.12)' : 'rgba(99,102,241,0.12)',
-                        color: d.shift === 'Siang' ? '#f59e0b' : '#6366f1',
+                        background: d.shift === 'Sore' ? 'rgba(139,92,246,0.14)' : d.shift === 'Siang' ? 'rgba(245,158,11,0.12)' : 'rgba(99,102,241,0.12)',
+                        color: d.shift === 'Sore' ? '#8b5cf6' : d.shift === 'Siang' ? '#f59e0b' : '#6366f1',
                         padding: '2px 8px', borderRadius: '8px', fontSize: '11px', fontWeight: 600,
                       }}>{d.shift || '—'}</span>
                     </td>

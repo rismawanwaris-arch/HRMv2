@@ -69,7 +69,24 @@ exports.getSettings = async (req, res) => {
 exports.updateSettings = async (req, res) => {
   try {
     const intKeys = ['payroll_period_start_day', 'payroll_period_end_day', 'working_days_per_month'];
-    const timeKeys = ['shift_pagi_cutoff', 'shift_siang_cutoff'];
+    const timeKeys = [
+      'shift_pagi_cutoff',
+      'shift_siang_cutoff',
+      'cs_shift_pagi_start',
+      'cs_shift_pagi_end',
+      'cs_shift_siang_start',
+      'cs_shift_siang_end',
+      'cs_shift_sore_start',
+      'cs_shift_sore_end',
+      'sunday_shift_pagi_cutoff',
+      'sunday_shift_siang_cutoff',
+      'sunday_cs_pagi_start',
+      'sunday_cs_pagi_end',
+      'sunday_cs_siang_start',
+      'sunday_cs_siang_end',
+      'sunday_cs_sore_start',
+      'sunday_cs_sore_end',
+    ];
 
     for (const key of intKeys) {
       if (req.body[key] !== undefined) {
@@ -118,6 +135,7 @@ exports.updateSettings = async (req, res) => {
     const boolKeys = [
       'bpjs_payroll_enabled',
       'pph21_payroll_enabled',
+      'sunday_shift_enabled',
       ...Object.keys(POLICY_BOOL_KEYS),
     ];
     for (const key of boolKeys) {
@@ -175,6 +193,24 @@ exports.updateSettings = async (req, res) => {
           [key, String(parsed)]
         );
       }
+    }
+
+    if (req.body.sunday_shift_scope !== undefined) {
+      const scope = req.body.sunday_shift_scope === 'month' ? 'month' : 'all';
+      await query.run(
+        "INSERT INTO system_settings (key, value, updated_at) VALUES ('sunday_shift_scope', ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        [scope]
+      );
+    }
+    if (req.body.sunday_shift_month !== undefined) {
+      const mVal = String(req.body.sunday_shift_month || '').trim();
+      if (mVal && !/^\d{4}-\d{2}$/.test(mVal)) {
+        return res.status(400).json({ success: false, message: 'Format bulan untuk jadwal Minggu harus YYYY-MM.' });
+      }
+      await query.run(
+        "INSERT INTO system_settings (key, value, updated_at) VALUES ('sunday_shift_month', ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        [mVal]
+      );
     }
 
     res.json({ success: true, message: 'Pengaturan berhasil disimpan.' });
@@ -354,6 +390,186 @@ exports.updateDropdownOptions = async (req, res) => {
     }
     console.error('API Error (updateDropdownOptions):', error);
     res.status(500).json({ success: false, message: 'Gagal menyimpan opsi dropdown.' });
+  }
+};
+
+// ──────────────────────────────────────────────────────────────────────────────
+// SPECIAL WORK SCHEDULES (Tanggal Spesial: Lebaran, Hari Besar, Event Outlet)
+// ──────────────────────────────────────────────────────────────────────────────
+
+const VALID_TARGET_GROUPS = ['all', 'regular', 'cs'];
+const SPECIAL_TIME_FIELDS = [
+  'shift_pagi_cutoff',
+  'shift_siang_cutoff',
+  'cs_shift_pagi_start',
+  'cs_shift_pagi_end',
+  'cs_shift_siang_start',
+  'cs_shift_siang_end',
+  'cs_shift_sore_start',
+  'cs_shift_sore_end',
+];
+
+function validateSpecialSchedulePayload(body) {
+  const date = String(body.date || '').trim();
+  const name = String(body.name || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    return { error: 'Tanggal spesial wajib diisi dengan format YYYY-MM-DD.' };
+  }
+  if (!name) {
+    return { error: 'Nama hari spesial / acara wajib diisi.' };
+  }
+  const target_group = VALID_TARGET_GROUPS.includes(body.target_group) ? body.target_group : 'all';
+  const is_free_late = (body.is_free_late === true || body.is_free_late === 1 || body.is_free_late === '1' || body.is_free_late === 'true') ? 1 : 0;
+  const is_active = (body.is_active === false || body.is_active === 0 || body.is_active === '0' || body.is_active === 'false') ? 0 : 1;
+  const notes = body.notes ? String(body.notes).trim().slice(0, 500) : null;
+
+  const times = {};
+  for (const field of SPECIAL_TIME_FIELDS) {
+    const raw = body[field] !== undefined && body[field] !== null ? String(body[field]).trim() : '';
+    if (raw) {
+      if (!/^\d{2}:\d{2}$/.test(raw)) {
+        return { error: `Format jam ${field} harus HH:MM.` };
+      }
+      times[field] = raw;
+    } else {
+      times[field] = null;
+    }
+  }
+
+  return {
+    data: {
+      date,
+      name: name.slice(0, 120),
+      target_group,
+      is_free_late,
+      is_active,
+      notes,
+      ...times,
+    },
+  };
+}
+
+exports.getSpecialSchedules = async (req, res) => {
+  try {
+    const month = String(req.query.month || '').trim();
+    let sql = 'SELECT * FROM special_work_schedules';
+    const params = [];
+    if (month && /^\d{4}-\d{2}$/.test(month)) {
+      sql += ' WHERE date LIKE ?';
+      params.push(`${month}%`);
+    }
+    sql += ' ORDER BY date ASC, id ASC';
+    const rows = await query.all(sql, params);
+    res.json({
+      success: true,
+      data: rows.map((r) => ({
+        ...r,
+        is_free_late: Boolean(r.is_free_late),
+        is_active: Boolean(r.is_active),
+      })),
+    });
+  } catch (error) {
+    console.error('API Error (getSpecialSchedules):', error);
+    res.status(500).json({ success: false, message: 'Gagal memuat jadwal tanggal spesial.' });
+  }
+};
+
+exports.createSpecialSchedule = async (req, res) => {
+  try {
+    const { data, error } = validateSpecialSchedulePayload(req.body);
+    if (error) return res.status(400).json({ success: false, message: error });
+
+    const existing = await query.get('SELECT id FROM special_work_schedules WHERE date = ?', [data.date]);
+    if (existing) {
+      return res.status(409).json({ success: false, message: `Tanggal ${data.date} sudah memiliki jadwal spesial. Silakan edit jadwal yang ada.` });
+    }
+
+    const result = await query.run(
+      `INSERT INTO special_work_schedules (
+        date, name, target_group, is_free_late,
+        shift_pagi_cutoff, shift_siang_cutoff,
+        cs_shift_pagi_start, cs_shift_pagi_end,
+        cs_shift_siang_start, cs_shift_siang_end,
+        cs_shift_sore_start, cs_shift_sore_end,
+        notes, is_active
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        data.date, data.name, data.target_group, data.is_free_late,
+        data.shift_pagi_cutoff, data.shift_siang_cutoff,
+        data.cs_shift_pagi_start, data.cs_shift_pagi_end,
+        data.cs_shift_siang_start, data.cs_shift_siang_end,
+        data.cs_shift_sore_start, data.cs_shift_sore_end,
+        data.notes, data.is_active,
+      ]
+    );
+    const created = await query.get('SELECT * FROM special_work_schedules WHERE id = ?', [result.id]);
+    res.status(201).json({
+      success: true,
+      message: `Jadwal spesial "${data.name}" (${data.date}) berhasil ditambahkan.`,
+      data: { ...created, is_free_late: Boolean(created.is_free_late), is_active: Boolean(created.is_active) },
+    });
+  } catch (error) {
+    console.error('API Error (createSpecialSchedule):', error);
+    res.status(500).json({ success: false, message: 'Gagal menambahkan jadwal tanggal spesial.' });
+  }
+};
+
+exports.updateSpecialSchedule = async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    const existing = await query.get('SELECT * FROM special_work_schedules WHERE id = ?', [id]);
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Jadwal tanggal spesial tidak ditemukan.' });
+    }
+    const { data, error } = validateSpecialSchedulePayload({ ...existing, ...req.body });
+    if (error) return res.status(400).json({ success: false, message: error });
+
+    const duplicate = await query.get('SELECT id FROM special_work_schedules WHERE date = ? AND id != ?', [data.date, id]);
+    if (duplicate) {
+      return res.status(409).json({ success: false, message: `Tanggal ${data.date} sudah dipakai jadwal spesial lain.` });
+    }
+
+    await query.run(
+      `UPDATE special_work_schedules
+       SET date = ?, name = ?, target_group = ?, is_free_late = ?,
+           shift_pagi_cutoff = ?, shift_siang_cutoff = ?,
+           cs_shift_pagi_start = ?, cs_shift_pagi_end = ?,
+           cs_shift_siang_start = ?, cs_shift_siang_end = ?,
+           cs_shift_sore_start = ?, cs_shift_sore_end = ?,
+           notes = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [
+        data.date, data.name, data.target_group, data.is_free_late,
+        data.shift_pagi_cutoff, data.shift_siang_cutoff,
+        data.cs_shift_pagi_start, data.cs_shift_pagi_end,
+        data.cs_shift_siang_start, data.cs_shift_siang_end,
+        data.cs_shift_sore_start, data.cs_shift_sore_end,
+        data.notes, data.is_active, id,
+      ]
+    );
+    const updated = await query.get('SELECT * FROM special_work_schedules WHERE id = ?', [id]);
+    res.json({
+      success: true,
+      message: `Jadwal spesial "${data.name}" berhasil diperbarui.`,
+      data: { ...updated, is_free_late: Boolean(updated.is_free_late), is_active: Boolean(updated.is_active) },
+    });
+  } catch (error) {
+    console.error('API Error (updateSpecialSchedule):', error);
+    res.status(500).json({ success: false, message: 'Gagal memperbarui jadwal tanggal spesial.' });
+  }
+};
+
+exports.deleteSpecialSchedule = async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    const del = await query.run('DELETE FROM special_work_schedules WHERE id = ?', [id]);
+    if (del.changes === 0) {
+      return res.status(404).json({ success: false, message: 'Jadwal tanggal spesial tidak ditemukan.' });
+    }
+    res.json({ success: true, message: 'Jadwal tanggal spesial berhasil dihapus.' });
+  } catch (error) {
+    console.error('API Error (deleteSpecialSchedule):', error);
+    res.status(500).json({ success: false, message: 'Gagal menghapus jadwal tanggal spesial.' });
   }
 };
 

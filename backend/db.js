@@ -557,6 +557,30 @@ async function initDb() {
         }
       }
 
+      // Special Work Schedules (custom hours for specific dates like Lebaran/holidays)
+      await query.run(`
+        CREATE TABLE IF NOT EXISTS special_work_schedules (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          date TEXT UNIQUE NOT NULL,
+          name TEXT NOT NULL,
+          target_group TEXT NOT NULL DEFAULT 'all',
+          is_free_late INTEGER NOT NULL DEFAULT 0,
+          shift_pagi_cutoff TEXT,
+          shift_siang_cutoff TEXT,
+          cs_shift_pagi_start TEXT,
+          cs_shift_pagi_end TEXT,
+          cs_shift_siang_start TEXT,
+          cs_shift_siang_end TEXT,
+          cs_shift_sore_start TEXT,
+          cs_shift_sore_end TEXT,
+          notes TEXT,
+          is_active INTEGER NOT NULL DEFAULT 1,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
+      await query.run('CREATE INDEX IF NOT EXISTS idx_special_schedules_date ON special_work_schedules(date)').catch(() => {});
+
       // Late Penalty Rules (ASBEN — configurable denda keterlambatan)
       await query.run(`
         CREATE TABLE IF NOT EXISTS late_penalty_rules (

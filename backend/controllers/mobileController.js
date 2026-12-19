@@ -8,6 +8,9 @@ const { EMPLOYEE_FIELDS, buildInsert } = require('../utils/candidateFields');
 const { STAFF_ALL_FIELDS, buildInsert: buildStaffInsert } = require('../utils/staffFields');
 const { haversineMeters, getPeriodForDate, getPeriodDateRange } = require('../utils/payrollCalc');
 const {
+  getCsSchedules,
+  resolveEffectiveSchedule,
+  isCsEmployee,
   getSettings,
   getPenaltyRules,
   normalizeTimeHHMM,
@@ -140,6 +143,7 @@ exports.getMasterData = async (req, res) => {
     const settings = await getSettings();
     const dropdowns = await getDropdownOptions();
 
+    const csSchedules = getCsSchedules(settings);
     res.json({
       success: true,
       data: {
@@ -159,6 +163,12 @@ exports.getMasterData = async (req, res) => {
           pagi: settings.shift_pagi_cutoff || '06:30',
           siang: settings.shift_siang_cutoff || '14:30',
         },
+        cs_shift_cutoffs: {
+          pagi: csSchedules.Pagi.cutoff,
+          siang: csSchedules.Siang.cutoff,
+          sore: csSchedules.Sore.cutoff,
+        },
+        cs_shift_schedules: csSchedules,
       }
     });
   } catch (error) {
@@ -884,7 +894,7 @@ exports.checkInAttendance = async (req, res) => {
     }
 
     const emp = await query.get(
-      `SELECT e.id, e.name, e.branch_id, b.name AS branch_name, b.latitude AS branch_lat, b.longitude AS branch_lng, b.geofence_radius_m
+      `SELECT e.id, e.name, e.position, e.employee_type, e.branch_id, b.name AS branch_name, b.latitude AS branch_lat, b.longitude AS branch_lng, b.geofence_radius_m
        FROM employees e LEFT JOIN branches b ON e.branch_id = b.id
        WHERE e.id = ? AND e.status = 'Active'`,
       [employeeId]
@@ -931,12 +941,17 @@ exports.checkInAttendance = async (req, res) => {
     const checkInTime = (canOverrideTime && req.body.check_in_time)
       ? (normalizeTimeHHMM(req.body.check_in_time) || currentHHMM)
       : currentHHMM;
-    const shift = req.body.shift === 'Siang' ? 'Siang' : 'Pagi';
+    const isCs = isCsEmployee(emp);
+    const rawShift = String(req.body.shift || 'Pagi').trim();
+    const shift = isCs
+      ? (['Pagi', 'Siang', 'Sore'].includes(rawShift) ? rawShift : 'Pagi')
+      : (rawShift === 'Siang' ? 'Siang' : 'Pagi');
     const notes = sanitizeText(req.body.notes, 300);
     const photoFilename = req.file ? req.file.filename : null;
 
     const settings = await getSettings();
-    const { status, is_late } = computeStatus(shift, checkInTime, settings);
+    const effectiveSchedule = await resolveEffectiveSchedule(dateStr, settings);
+    const { status, is_late } = computeStatus(shift, checkInTime, settings, isCs, effectiveSchedule);
 
     const existing = await query.get(
       'SELECT id FROM daily_attendance WHERE employee_id = ? AND date = ?',

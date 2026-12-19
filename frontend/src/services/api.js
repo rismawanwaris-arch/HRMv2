@@ -470,6 +470,10 @@ export const settingsApi = {
   createPenaltyRule: (data) => api.post('/settings/penalty-rules', data),
   updatePenaltyRule: (id, data) => api.put(`/settings/penalty-rules/${id}`, data),
   deletePenaltyRule: (id) => api.delete(`/settings/penalty-rules/${id}`),
+  getSpecialSchedules: (month) => api.get(`/settings/special-schedules${month ? `?month=${encodeURIComponent(month)}` : ''}`),
+  createSpecialSchedule: (data) => api.post('/settings/special-schedules', data),
+  updateSpecialSchedule: (id, data) => api.put(`/settings/special-schedules/${id}`, data),
+  deleteSpecialSchedule: (id) => api.delete(`/settings/special-schedules/${id}`),
 };
 
 /**

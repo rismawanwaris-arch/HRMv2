@@ -1,6 +1,8 @@
 const { query } = require('../db');
 const { getPeriodDateRange, getPeriodForDate, getPeriodLabel } = require('../utils/payrollCalc');
 const {
+  resolveEffectiveSchedule,
+  isCsEmployee,
   getSettings,
   getPenaltyRules,
   normalizeTimeHHMM,
@@ -38,17 +40,30 @@ exports.getByDate = async (req, res) => {
     // Employees without a record get default Belum Absen status
     const result = rows.map(r => ({
       ...r,
+      is_cs: isCsEmployee(r),
       status: r.status || 'Belum Absen',
       shift: r.shift || '',
       check_in_time: r.check_in_time || '',
       notes: r.notes || '',
     }));
+    const effective = await resolveEffectiveSchedule(date, settings);
     res.json({
       success: true,
       data: result,
-      cutoffs: {
-        pagi: settings.shift_pagi_cutoff || '06:30',
-        siang: settings.shift_siang_cutoff || '14:30',
+      cutoffs: effective.regular,
+      cs_cutoffs: {
+        pagi: effective.cs.Pagi.cutoff,
+        siang: effective.cs.Siang.cutoff,
+        sore: effective.cs.Sore.cutoff,
+      },
+      cs_schedules: effective.cs,
+      schedule_info: {
+        type: effective.type,
+        label: effective.label,
+        name: effective.name,
+        target_group: effective.target_group,
+        is_free_late: effective.is_free_late,
+        notes: effective.notes,
       },
     });
   } catch (err) {
@@ -73,10 +88,18 @@ exports.upsertDaily = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Format date harus YYYY-MM-DD.' });
     }
 
-    const emp = await query.get('SELECT id FROM employees WHERE id = ? AND status = ?', [employeeId, 'Active']);
+    const emp = await query.get(
+      `SELECT e.id, e.position, e.employee_type, b.name AS branch_name
+       FROM employees e
+       LEFT JOIN branches b ON e.branch_id = b.id
+       WHERE e.id = ? AND e.status = ?`,
+      [employeeId, 'Active']
+    );
     if (!emp) return res.status(404).json({ success: false, message: 'Karyawan tidak ditemukan atau tidak aktif.' });
+    const isCs = isCsEmployee(emp);
 
-    const { shift = '', check_in_time = '', status: bodyStatus = 'Tidak Hadir', notes = '' } = req.body;
+    const { shift: rawShift = '', check_in_time = '', status: bodyStatus = 'Tidak Hadir', notes = '' } = req.body;
+    const shift = (!isCs && rawShift === 'Sore') ? 'Siang' : rawShift;
     let cleanTime = '';
     if (check_in_time && String(check_in_time).trim() !== '') {
       const normalized = normalizeTimeHHMM(check_in_time);
@@ -87,10 +110,11 @@ exports.upsertDaily = async (req, res) => {
     }
 
     const settings = await getSettings();
+    const effectiveSchedule = await resolveEffectiveSchedule(date, settings);
 
     let status, is_late;
     if (cleanTime) {
-      const computed = computeStatus(shift, cleanTime, settings);
+      const computed = computeStatus(shift, cleanTime, settings, isCs, effectiveSchedule);
       status = computed.status;
       is_late = computed.is_late;
     } else {

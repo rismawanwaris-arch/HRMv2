@@ -11,5 +11,9 @@ router.get('/penalty-rules', ctrl.getPenaltyRules);
 router.post('/penalty-rules', ctrl.createPenaltyRule);
 router.put('/penalty-rules/:id', ctrl.updatePenaltyRule);
 router.delete('/penalty-rules/:id', ctrl.deletePenaltyRule);
+router.get('/special-schedules', ctrl.getSpecialSchedules);
+router.post('/special-schedules', ctrl.createSpecialSchedule);
+router.put('/special-schedules/:id', ctrl.updateSpecialSchedule);
+router.delete('/special-schedules/:id', ctrl.deleteSpecialSchedule);
 
 module.exports = router;
