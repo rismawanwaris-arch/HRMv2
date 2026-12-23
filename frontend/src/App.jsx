@@ -105,6 +105,70 @@ function App() {
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  // Sidebar collapse & resize state (desktop/tablet responsive)
+  const SIDEBAR_MINI_WIDTH = 68;
+  const SIDEBAR_MIN_WIDTH = 180;
+  const SIDEBAR_MAX_WIDTH = 320;
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    const saved = localStorage.getItem('sidebar_collapsed');
+    if (saved !== null) return saved === 'true';
+    // Auto-start in compact mini mode on tablet/narrow laptop screens
+    return typeof window !== 'undefined' && window.innerWidth > 768 && window.innerWidth <= 1024;
+  });
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    const saved = parseInt(localStorage.getItem('sidebar_width') || '', 10);
+    if (!Number.isNaN(saved) && saved >= SIDEBAR_MIN_WIDTH && saved <= SIDEBAR_MAX_WIDTH) {
+      return saved;
+    }
+    return 220;
+  });
+  const [isResizingSidebar, setIsResizingSidebar] = useState(false);
+
+  const toggleSidebarCollapse = useCallback(() => {
+    setSidebarCollapsed(prev => {
+      const next = !prev;
+      localStorage.setItem('sidebar_collapsed', String(next));
+      return next;
+    });
+  }, []);
+
+  const handleStartResize = useCallback((e) => {
+    e.preventDefault();
+    setIsResizingSidebar(true);
+    const onMouseMove = (moveEvent) => {
+      const x = moveEvent.clientX;
+      if (x < 125) {
+        setSidebarCollapsed(true);
+        localStorage.setItem('sidebar_collapsed', 'true');
+      } else {
+        const clamped = Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, x));
+        setSidebarCollapsed(false);
+        setSidebarWidth(clamped);
+        localStorage.setItem('sidebar_collapsed', 'false');
+        localStorage.setItem('sidebar_width', String(clamped));
+      }
+    };
+    const onMouseUp = () => {
+      setIsResizingSidebar(false);
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+  }, []);
+
+  const effectiveSidebarWidth = sidebarCollapsed ? SIDEBAR_MINI_WIDTH : sidebarWidth;
+
+  const handleGroupToggle = (setter) => {
+    if (sidebarCollapsed) {
+      setSidebarCollapsed(false);
+      localStorage.setItem('sidebar_collapsed', 'false');
+      setter(true);
+    } else {
+      setter(p => !p);
+    }
+  };
+
   // Change Password state
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [oldPassword, setOldPassword] = useState('');
@@ -410,7 +474,10 @@ function App() {
   }
 
   return (
-    <div className="app-container">
+    <div
+      className={`app-container ${isResizingSidebar ? 'is-resizing' : ''}`}
+      style={{ '--sidebar-width': `${effectiveSidebarWidth}px` }}
+    >
       {/* Mobile Top Header (Visible on phone screens) */}
       <div className="mobile-topbar" style={{
         position: 'fixed', top: 0, left: 0, right: 0, height: '54px',
@@ -445,12 +512,33 @@ function App() {
       )}
 
       {/* Admin Sidebar */}
-      <aside className={`sidebar ${mobileMenuOpen ? 'mobile-open' : ''}`}>
+      <aside className={`sidebar ${sidebarCollapsed ? 'collapsed' : ''} ${mobileMenuOpen ? 'mobile-open' : ''}`}>
+        <div
+          className="sidebar-resizer"
+          onMouseDown={handleStartResize}
+          onDoubleClick={toggleSidebarCollapse}
+          title="Tarik untuk mengubah ukuran sidebar (klik ganda untuk perkecil/perbesar)"
+        />
         <div className="sidebar-logo" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <div className="sidebar-logo-icon">H</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+            <div className="sidebar-logo-icon" title="Cv. Asya Bisnis Indonesia">H</div>
             <span className="sidebar-logo-text">Cv. Asya Bisnis Indonesia</span>
           </div>
+          <button
+            type="button"
+            className="sidebar-toggle-btn"
+            onClick={toggleSidebarCollapse}
+            title={sidebarCollapsed ? 'Perbesar Sidebar' : 'Perkecil Sidebar'}
+            aria-label={sidebarCollapsed ? 'Perbesar Sidebar' : 'Perkecil Sidebar'}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              {sidebarCollapsed ? (
+                <polyline points="9 18 15 12 9 6" />
+              ) : (
+                <polyline points="15 18 9 12 15 6" />
+              )}
+            </svg>
+          </button>
           {mobileMenuOpen && (
             <button
               onClick={() => setMobileMenuOpen(false)}
@@ -466,83 +554,93 @@ function App() {
             <li
               className={`sidebar-item ${view === 'dashboard' ? 'active' : ''}`}
               onClick={() => navigate('dashboard')}
+              title="Dashboard"
             >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="9"></rect><rect x="14" y="3" width="7" height="5"></rect><rect x="14" y="12" width="7" height="9"></rect><rect x="3" y="16" width="7" height="5"></rect></svg>
-              Dashboard
+              <span className="sidebar-label">Dashboard</span>
             </li>
             {canAccess.karyawan && <li
               className={`sidebar-item ${view === 'employees' ? 'active' : ''}`}
               onClick={() => navigate('employees')}
+              title="Data Karyawan"
             >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: 'var(--color-success)' }}><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><polyline points="16 11 18 13 22 9"></polyline></svg>
-              Data Karyawan
+              <span className="sidebar-label">Data Karyawan</span>
             </li>}
 
             {canAccess.karyawan && <li
               className={`sidebar-item ${view === 'resigned-employees' ? 'active' : ''}`}
               onClick={() => navigate('resigned-employees')}
+              title="Karyawan Resign & Keluar"
             >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#f59e0b' }}><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="8.5" cy="7" r="4"></circle><line x1="18" y1="8" x2="23" y2="13"></line><line x1="23" y1="8" x2="18" y2="13"></line></svg>
-              Karyawan Resign & Keluar
+              <span className="sidebar-label">Karyawan Resign & Keluar</span>
             </li>}
 
             {canAccess.cabang && <li
               className={`sidebar-item ${view === 'branches' ? 'active' : ''}`}
               onClick={() => navigate('branches')}
+              title="Cabang Outlet"
             >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#f59e0b' }}><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><polyline points="9 22 9 12 15 12 15 22" /></svg>
-              Cabang Outlet
+              <span className="sidebar-label">Cabang Outlet</span>
             </li>}
 
             {canAccess.aktivitas_outlet && <li
               className={`sidebar-item ${view === 'outlet-activity' ? 'active' : ''}`}
               onClick={() => navigate('outlet-activity')}
+              title="Aktivitas GA & Audit"
             >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#10b981' }}><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-              Aktivitas GA & Audit
+              <span className="sidebar-label">Aktivitas GA & Audit</span>
             </li>}
 
             {canAccess.assets && <li
               className={`sidebar-item ${view === 'assets' ? 'active' : ''}`}
               onClick={() => navigate('assets')}
+              title="Inventaris & Aset GA"
             >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#f59e0b' }}><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
-              Inventaris & Aset GA
+              <span className="sidebar-label">Inventaris & Aset GA</span>
             </li>}
             {canAccess.absensi && <li
               className={`sidebar-item ${view === 'attendance' ? 'active' : ''}`}
               onClick={() => navigate('attendance')}
+              title="Absensi"
             >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#3b82f6' }}><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><polyline points="9 16 11 18 15 14"/></svg>
-              Absensi
+              <span className="sidebar-label">Absensi</span>
             </li>}
             {canAccess.payroll && <li
               className={`sidebar-item ${view === 'payroll' ? 'active' : ''}`}
               onClick={() => navigate('payroll')}
+              title="Payroll & Slip Gaji"
             >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#10b981' }}><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
-              Payroll & Slip Gaji
+              <span className="sidebar-label">Payroll & Slip Gaji</span>
             </li>}
             {canAccess.disiplin && <li
               className={`sidebar-item ${view === 'discipline' ? 'active' : ''}`}
               onClick={() => navigate('discipline')}
+              title="Disiplin & Pelanggaran"
             >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#ef4444' }}><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-              Disiplin & Pelanggaran
+              <span className="sidebar-label">Disiplin & Pelanggaran</span>
             </li>}
             {/* ── LAYANAN HR & KLAIM GROUP (SunFish HR Modules) ── */}
             {(canAccess.cuti || canAccess.pinjaman || canAccess.klaim) && (
             <li style={{ listStyle: 'none' }}>
               <div
-                className={`sidebar-item${hrServiceViews.includes(view) ? ' active' : ''}`}
-                onClick={() => setIsHrServiceOpen(p => !p)}
+                className={`sidebar-item sidebar-group-header${hrServiceViews.includes(view) ? ' active' : ''}`}
+                onClick={() => handleGroupToggle(setIsHrServiceOpen)}
                 style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+                title="Layanan HR & Klaim"
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div className="sidebar-group-left" style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#14b8a6' }}><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/></svg>
-                  <span>Layanan HR & Klaim</span>
+                  <span className="sidebar-label">Layanan HR & Klaim</span>
                 </div>
-                <span style={{ fontSize: '10px', transition: 'transform 0.2s', transform: isHrServiceOpen ? 'rotate(90deg)' : 'none', color: 'inherit', opacity: 0.7, marginRight: '4px' }}>▶</span>
+                <span className="sidebar-chevron" style={{ fontSize: '10px', transition: 'transform 0.2s', transform: isHrServiceOpen ? 'rotate(90deg)' : 'none', color: 'inherit', opacity: 0.7, marginRight: '4px' }}>▶</span>
               </div>
               {isHrServiceOpen && (
                 <ul className="sidebar-submenu" style={{ listStyle: 'none', margin: '2px 0 4px', padding: '0', display: 'flex', flexDirection: 'column', gap: '2px', borderLeft: '2px solid rgba(20,184,166,0.35)', marginLeft: '12px', paddingLeft: '8px' }}>
@@ -581,15 +679,16 @@ function App() {
             {canAccess.laporan && (
               <li style={{ listStyle: 'none' }}>
                 <div
-                  className={`sidebar-item${laporanViews.includes(view) ? ' active' : ''}`}
-                  onClick={() => setIsLaporanOpen(p => !p)}
+                  className={`sidebar-item sidebar-group-header${laporanViews.includes(view) ? ' active' : ''}`}
+                  onClick={() => handleGroupToggle(setIsLaporanOpen)}
                   style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+                  title="Laporan Keuangan"
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <div className="sidebar-group-left" style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#06b6d4' }}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
-                    <span>Laporan Keuangan</span>
+                    <span className="sidebar-label">Laporan Keuangan</span>
                   </div>
-                  <span style={{ fontSize: '10px', transition: 'transform 0.2s', transform: isLaporanOpen ? 'rotate(90deg)' : 'none', color: 'inherit', opacity: 0.7, marginRight: '4px' }}>▶</span>
+                  <span className="sidebar-chevron" style={{ fontSize: '10px', transition: 'transform 0.2s', transform: isLaporanOpen ? 'rotate(90deg)' : 'none', color: 'inherit', opacity: 0.7, marginRight: '4px' }}>▶</span>
                 </div>
                 {isLaporanOpen && (
                   <ul className="sidebar-submenu" style={{ listStyle: 'none', margin: '2px 0 4px', padding: '0', display: 'flex', flexDirection: 'column', gap: '2px', borderLeft: '2px solid rgba(6,182,212,0.3)', marginLeft: '12px', paddingLeft: '8px' }}>
@@ -624,37 +723,41 @@ function App() {
             {canAccess.dropdown_settings && <li
               className={`sidebar-item ${view === 'dropdown-settings' ? 'active' : ''}`}
               onClick={() => navigate('dropdown-settings')}
+              title="Master Dropdown"
             >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#8b5cf6' }}><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
-              Master Dropdown
+              <span className="sidebar-label">Master Dropdown</span>
             </li>}
             {canAccess.user_management && <li
               className={`sidebar-item ${view === 'user-management' ? 'active' : ''}`}
               onClick={() => navigate('user-management')}
+              title="Manajemen User & Level"
             >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#a855f7' }}><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
-              Manajemen User & Level
+              <span className="sidebar-label">Manajemen User & Level</span>
             </li>}
             {canAccess.settings && <li
               className={`sidebar-item ${view === 'settings' ? 'active' : ''}`}
               onClick={() => navigate('settings')}
+              title="Pengaturan Sistem"
             >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#f59e0b' }}><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-              Pengaturan Sistem
+              <span className="sidebar-label">Pengaturan Sistem</span>
             </li>}
             {/* ── REKRUTMEN GROUP ── */}
             {canAccess.rekrutmen && (
               <li style={{ listStyle: 'none' }}>
                 <div
-                  className={`sidebar-item${recruitmentViews.includes(view) ? ' active' : ''}`}
-                  onClick={() => setIsRekrutmenOpen(p => !p)}
+                  className={`sidebar-item sidebar-group-header${recruitmentViews.includes(view) ? ' active' : ''}`}
+                  onClick={() => handleGroupToggle(setIsRekrutmenOpen)}
                   style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px' }}
+                  title="Rekrutmen"
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <div className="sidebar-group-left" style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#a78bfa' }}><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-                    <span>Rekrutmen</span>
+                    <span className="sidebar-label">Rekrutmen</span>
                   </div>
-                  <span style={{ fontSize: '10px', transition: 'transform 0.2s', transform: isRekrutmenOpen ? 'rotate(90deg)' : 'none', color: 'inherit', opacity: 0.7, marginRight: '4px' }}>▶</span>
+                  <span className="sidebar-chevron" style={{ fontSize: '10px', transition: 'transform 0.2s', transform: isRekrutmenOpen ? 'rotate(90deg)' : 'none', color: 'inherit', opacity: 0.7, marginRight: '4px' }}>▶</span>
                 </div>
                 {isRekrutmenOpen && (
                   <ul className="sidebar-submenu" style={{ listStyle: 'none', margin: '2px 0 4px', padding: '0', display: 'flex', flexDirection: 'column', gap: '2px', borderLeft: '2px solid rgba(167,139,250,0.3)', marginLeft: '12px', paddingLeft: '8px' }}>
@@ -732,12 +835,12 @@ function App() {
         <div className="sidebar-footer" style={{ borderTop: '1px solid var(--border-color)', paddingTop: '10px' }}>
           {/* Profile / Logout Menu */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginBottom: '8px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+            <div className="sidebar-user-row" style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }} title={`${currentUsername} (${currentRole})`}>
               <div style={{ width: '26px', height: '26px', borderRadius: '50%', background: 'var(--primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold', color: 'white', fontSize: '11px', flexShrink: 0 }}>
                 {(currentUsername || 'A').charAt(0).toUpperCase()}
               </div>
-              <div>
-                <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>{currentUsername}</div>
+              <div className="sidebar-user-info" style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{currentUsername}</div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
                   <span className={`role-badge role-badge--${['master', 'finance', 'staff'].includes(currentRole) ? currentRole : 'staff'}`}>{currentRole}</span>
                 </div>
@@ -746,46 +849,52 @@ function App() {
 
             <button
               type="button"
+              className="sidebar-footer-btn"
+              title="Ganti Password"
               onClick={() => { setShowProfileModal(true); setMobileMenuOpen(false); setPwError(''); setPwSuccess(''); setOldPassword(''); setNewPassword(''); }}
               style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', padding: '6px 8px', borderRadius: '7px', transition: 'background-color 150ms ease-out, color 150ms ease-out, scale 150ms ease-out', width: '100%', textAlign: 'left', fontSize: '11px' }}
               onMouseOver={e => e.currentTarget.style.background = 'var(--bg-hover)'}
               onMouseOut={e => e.currentTarget.style.background = 'transparent'}
             >
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"></path></svg>
-              Ganti Password
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"></path></svg>
+              <span className="sidebar-label">Ganti Password</span>
             </button>
 
             <button
               type="button"
+              className="sidebar-footer-btn"
+              title={theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
               onClick={toggleTheme}
               style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', padding: '6px 8px', borderRadius: '7px', transition: 'background-color 150ms ease-out, color 150ms ease-out, scale 150ms ease-out', width: '100%', textAlign: 'left', fontSize: '11px' }}
               onMouseOver={e => e.currentTarget.style.background = 'var(--bg-hover)'}
               onMouseOut={e => e.currentTarget.style.background = 'transparent'}
             >
-              <span className="icon-swap-grid">
+              <span className="icon-swap-grid" style={{ flexShrink: 0 }}>
                 <span className={`icon-swap-layer ${theme === 'dark' ? 'is-shown' : 'is-hidden'}`}>
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
                 </span>
                 <span className={`icon-swap-layer ${theme === 'light' ? 'is-shown' : 'is-hidden'}`}>
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
                 </span>
               </span>
-              {theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
+              <span className="sidebar-label">{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
             </button>
 
             <button
               type="button"
+              className="sidebar-footer-btn"
+              title="Logout"
               onClick={handleLogout}
               style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'transparent', border: 'none', color: 'var(--color-danger)', cursor: 'pointer', padding: '6px 8px', borderRadius: '7px', transition: 'background-color 150ms ease-out, color 150ms ease-out, scale 150ms ease-out', width: '100%', textAlign: 'left', fontSize: '11px' }}
               onMouseOver={e => e.currentTarget.style.background = 'var(--color-danger-bg)'}
               onMouseOut={e => e.currentTarget.style.background = 'transparent'}
             >
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
-              Logout
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
+              <span className="sidebar-label">Logout</span>
             </button>
           </div>
 
-          <p>© 2026 Konter Pulsa HR · v1.0.0</p>
+          <p className="sidebar-copyright">© 2026 Konter Pulsa HR · v1.0.0</p>
         </div>
       </aside>
 
