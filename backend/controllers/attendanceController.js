@@ -16,14 +16,14 @@ const {
  */
 exports.getByDate = async (req, res) => {
   try {
-    const { date, branch_id } = req.query;
+    const { date, branch_id, city } = req.query;
     if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       return res.status(400).json({ success: false, message: 'Parameter date wajib format YYYY-MM-DD.' });
     }
 
     let sql = `
       SELECT e.id, e.name, e.position, e.employee_type,
-             e.branch_id, b.name AS branch_name,
+             e.branch_id, b.name AS branch_name, b.city AS branch_city,
              d.id AS record_id, d.shift, d.check_in_time, d.status, d.is_late, d.notes,
              d.checkin_lat, d.checkin_lng, d.checkin_distance_m, d.checkin_photo
       FROM employees e
@@ -33,7 +33,11 @@ exports.getByDate = async (req, res) => {
     `;
     const params = [date];
     if (branch_id) { sql += ' AND e.branch_id = ?'; params.push(branch_id); }
-    sql += ' ORDER BY b.name ASC, e.name ASC';
+    if (city && String(city).trim() !== '') {
+      sql += " AND LOWER(TRIM(COALESCE(b.city, ''))) LIKE LOWER(?)";
+      params.push(`%${String(city).trim()}%`);
+    }
+    sql += ' ORDER BY b.city ASC, b.name ASC, e.name ASC';
 
     const settings = await getSettings();
     const rows = await query.all(sql, params);
@@ -178,7 +182,7 @@ exports.upsertDaily = async (req, res) => {
  */
 exports.getMonthlySummary = async (req, res) => {
   try {
-    const { period, branch_id } = req.query;
+    const { period, branch_id, city } = req.query;
     if (!period || !/^\d{4}-\d{2}$/.test(period)) {
       return res.status(400).json({ success: false, message: 'Parameter period wajib format YYYY-MM.' });
     }
@@ -188,7 +192,7 @@ exports.getMonthlySummary = async (req, res) => {
     const { startDate, endDate } = getPeriodDateRange(period, startDay, endDay);
 
     let sql = `
-      SELECT e.id, e.name, e.position, e.employee_type, e.branch_id, b.name AS branch_name,
+      SELECT e.id, e.name, e.position, e.employee_type, e.branch_id, b.name AS branch_name, b.city AS branch_city,
              COUNT(d.id) AS total_recorded,
              COUNT(CASE WHEN d.status = 'Hadir' THEN 1 END) AS days_hadir,
              COUNT(CASE WHEN d.status = 'Telat' THEN 1 END) AS days_telat,
@@ -208,7 +212,11 @@ exports.getMonthlySummary = async (req, res) => {
     `;
     const params = [startDate, endDate, period];
     if (branch_id) { sql += ' AND e.branch_id = ?'; params.push(branch_id); }
-    sql += ' GROUP BY e.id ORDER BY b.name ASC, e.name ASC';
+    if (city && String(city).trim() !== '') {
+      sql += " AND LOWER(TRIM(COALESCE(b.city, ''))) LIKE LOWER(?)";
+      params.push(`%${String(city).trim()}%`);
+    }
+    sql += ' GROUP BY e.id ORDER BY b.city ASC, b.name ASC, e.name ASC';
 
     const rows = await query.all(sql, params);
     res.json({

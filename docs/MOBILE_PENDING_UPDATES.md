@@ -20,6 +20,11 @@ Dokumen ini menjadi catatan tunggal setiap perubahan fitur/API di Website & Back
     5. Tambahkan *sliding refresh* ke `POST /mobile/session/refresh` saat sisa token `< 30 menit`.
   - **Panduan Lengkap:** [`docs/FLUTTER_SESSION_MANAGEMENT_GUIDE.md`](./FLUTTER_SESSION_MANAGEMENT_GUIDE.md)
 
+- [ ] **`[OPSIONAL]` Filter Area / Kota Cabang (Bandung / Cimahi) pada Absensi** *(2026-12-23)*
+  - **Ringkasan:** `GET /api/attendance/daily`, `GET /api/attendance/monthly`, dan `GET /api/mobile/attendance/today` kini mendukung query parameter opsional `city` (contoh: `?city=Bandung` atau `?city=Cimahi`) serta mengembalikan `branch_city`. 100% *backward compatible* dengan APK lama.
+  - **Yang perlu dilakukan di Flutter (opsional):**
+    1. Tambahkan chip/filter kota (`Semua` / `Bandung` / `Cimahi`) di layar Absensi Hari Ini Flutter bila admin/SPV lapangan ingin memfilter per area kota.
+
 - [ ] **`[OPSIONAL]` Jadwal Jam Kerja Khusus Hari Minggu & Tanggal Spesial (Lebaran/Hari Besar)** *(2026-12-19)*
   - **Ringkasan:** Backend & Website kini mendukung aturan jam kerja khusus Hari Minggu (`sunday_shift_enabled`, cakupan permanen atau bulan tertentu) serta Tanggal Spesial (`special_work_schedules`, termasuk opsi `is_free_late` / Bebas Telat). Prioritas otomatis: **Tanggal Spesial → Hari Minggu → Normal (Senin–Sabtu)**. `POST /api/mobile/attendance/checkin` **otomatis** memakai jadwal efektif di server tanpa perlu update APK (*100% backward compatible*).
   - **Yang perlu dilakukan di Flutter (opsional):**

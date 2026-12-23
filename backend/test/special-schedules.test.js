@@ -112,4 +112,31 @@ describe('Sunday & Special Date Custom Work Schedules', () => {
     const delSp = await api.delete(`/api/settings/special-schedules/${sp1.body.data.id}`);
     assert.equal(delSp.status, 200);
   });
+
+  it('GET /api/attendance/daily and /monthly filter employees by branch city (Bandung vs Cimahi)', async () => {
+    const bCimahi = await api.post('/api/branches').send({ code: 'CMH-01', name: 'Outlet Cimahi Test', city: 'Cimahi' });
+    const eCimahi = await api.post('/api/staff').send({
+      name: 'Rina Cimahi',
+      branch_id: bCimahi.body.data.id,
+      position: 'Frontliner',
+      employee_type: 'Frontliner',
+      salary: 3000000,
+    });
+    const cimahiId = eCimahi.body.employeeId;
+
+    const dailyCimahi = await api.get('/api/attendance/daily?date=2026-12-23&city=Cimahi');
+    assert.equal(dailyCimahi.status, 200);
+    assert.ok(dailyCimahi.body.data.some((r) => r.id === cimahiId));
+    assert.ok(!dailyCimahi.body.data.some((r) => r.id === regEmpId));
+
+    const dailyBandung = await api.get('/api/attendance/daily?date=2026-12-23&city=Bandung');
+    assert.equal(dailyBandung.status, 200);
+    assert.ok(dailyBandung.body.data.some((r) => r.id === regEmpId));
+    assert.ok(!dailyBandung.body.data.some((r) => r.id === cimahiId));
+
+    const monthlyCimahi = await api.get('/api/attendance/monthly?period=2026-12&city=Cimahi');
+    assert.equal(monthlyCimahi.status, 200);
+    assert.ok(monthlyCimahi.body.data.some((r) => r.id === cimahiId));
+    assert.ok(!monthlyCimahi.body.data.some((r) => r.id === regEmpId));
+  });
 });

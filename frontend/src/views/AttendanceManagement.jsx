@@ -51,12 +51,29 @@ function periodOptions() {
   return opts;
 }
 
+function getAreaOptions(branches = []) {
+  const base = ['Bandung', 'Cimahi'];
+  const seen = new Set(base.map(c => c.toLowerCase()));
+  const extra = [];
+  for (const b of branches) {
+    const city = String(b.city || '').trim();
+    if (!city) continue;
+    const key = city.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      extra.push(city);
+    }
+  }
+  return [...base, ...extra.sort((a, b) => a.localeCompare(b))];
+}
+
 // ──────────────────────────────────────────────────────────────────────────────
 // Tab 1: Input Harian
 // ──────────────────────────────────────────────────────────────────────────────
 
 function InputHarian({ branches }) {
   const [date, setDate] = useState(todayStr);
+  const [cityFilter, setCityFilter] = useState('');
   const [branchId, setBranchId] = useState('');
   const [search, setSearch] = useState('');
   const [rows, setRows] = useState([]);
@@ -74,6 +91,11 @@ function InputHarian({ branches }) {
   const [saving, setSaving] = useState({});
   const [saved, setSaved] = useState({});
 
+  const areaOptions = getAreaOptions(branches);
+  const filteredBranches = cityFilter
+    ? branches.filter(b => String(b.city || '').trim().toLowerCase().includes(cityFilter.toLowerCase()))
+    : branches;
+
   const fetchRows = useCallback(async () => {
     if (!date) return;
     setLoading(true);
@@ -81,6 +103,7 @@ function InputHarian({ branches }) {
     setSaved({});
     try {
       const params = { date };
+      if (cityFilter) params.city = cityFilter;
       if (branchId) params.branch_id = branchId;
       const res = await attendanceApi.getByDate(params);
       if (res.success) {
@@ -124,7 +147,7 @@ function InputHarian({ branches }) {
     } finally {
       setLoading(false);
     }
-  }, [date, branchId]);
+  }, [date, cityFilter, branchId]);
 
   useEffect(() => { fetchRows(); }, [fetchRows]);
 
@@ -230,7 +253,14 @@ function InputHarian({ branches }) {
             <span>{emp.position || ''}</span>
           </div>
         </td>
-        <td style={{ fontSize: '13px', color: 'var(--text-muted)' }}>{emp.branch_name || '—'}</td>
+        <td style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
+          <div>{emp.branch_name || '—'}</div>
+          {emp.branch_city && (
+            <span style={{ fontSize: '10px', fontWeight: 700, padding: '1px 6px', borderRadius: '6px', background: String(emp.branch_city).toLowerCase().includes('cimahi') ? 'rgba(20,184,166,0.14)' : 'rgba(99,102,241,0.14)', color: String(emp.branch_city).toLowerCase().includes('cimahi') ? '#14b8a6' : '#818cf8' }}>
+              {emp.branch_city}
+            </span>
+          )}
+        </td>
         <td>
           <select
             style={{ ...inputS, width: isCs ? '145px' : '95px', padding: '5px 8px' }}
@@ -318,6 +348,36 @@ function InputHarian({ branches }) {
 
   return (
     <div>
+      {/* Area / Kota Category Pills (Bandung / Cimahi) */}
+      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '12px', alignItems: 'center' }}>
+        <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-muted)', marginRight: '4px' }}>📍 Area Cabang:</span>
+        {['', ...areaOptions].map((area) => {
+          const active = cityFilter === area;
+          return (
+            <button
+              key={area || 'all'}
+              type="button"
+              onClick={() => {
+                setCityFilter(area);
+                setBranchId('');
+              }}
+              style={{
+                padding: '6px 14px',
+                borderRadius: '20px',
+                border: active ? '1.5px solid var(--primary)' : '1px solid var(--border-color)',
+                background: active ? 'var(--primary)' : 'var(--bg-surface)',
+                color: active ? '#fff' : 'var(--text-secondary)',
+                fontSize: '12.5px',
+                fontWeight: active ? 700 : 600,
+                cursor: 'pointer',
+              }}
+            >
+              {area ? area : 'Semua Area'}
+            </button>
+          );
+        })}
+      </div>
+
       {/* Filters */}
       <div className="glass-panel" style={{ padding: '16px 20px', marginBottom: '16px', display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'flex-end' }}>
         <div>
@@ -325,10 +385,10 @@ function InputHarian({ branches }) {
           <input type="date" style={{ ...inputS, width: '180px', maxWidth: '100%', padding: '9px 12px' }} value={date} onChange={e => setDate(e.target.value)} />
         </div>
         <div>
-          <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px', display: 'block', marginBottom: '4px' }}>Cabang</label>
+          <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px', display: 'block', marginBottom: '4px' }}>Cabang {cityFilter ? `(${cityFilter})` : ''}</label>
           <select style={{ ...inputS, width: '200px', maxWidth: '100%', padding: '9px 13px' }} value={branchId} onChange={e => setBranchId(e.target.value)}>
-            <option value="">Semua Cabang</option>
-            {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+            <option value="">{cityFilter ? `Semua Cabang ${cityFilter}` : 'Semua Cabang'}</option>
+            {filteredBranches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
           </select>
         </div>
         <div>
@@ -617,6 +677,7 @@ function DetailModal({ emp, period, onClose }) {
 
 function RekapBulanan({ branches }) {
   const [period, setPeriod] = useState(currentPeriod);
+  const [cityFilter, setCityFilter] = useState('');
   const [branchId, setBranchId] = useState('');
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -627,6 +688,11 @@ function RekapBulanan({ branches }) {
   const [kasbonSaved, setKasbonSaved] = useState({});
   const [detailEmp, setDetailEmp] = useState(null);
   const timersRef = useRef({});
+
+  const areaOptions = getAreaOptions(branches);
+  const filteredBranches = cityFilter
+    ? branches.filter(b => String(b.city || '').trim().toLowerCase().includes(cityFilter.toLowerCase()))
+    : branches;
 
   useEffect(() => {
     const timers = timersRef.current;
@@ -642,6 +708,7 @@ function RekapBulanan({ branches }) {
     setKasbonSaved({});
     try {
       const params = { period };
+      if (cityFilter) params.city = cityFilter;
       if (branchId) params.branch_id = branchId;
       const res = await attendanceApi.getMonthlySummary(params);
       if (res.success) {
@@ -662,7 +729,7 @@ function RekapBulanan({ branches }) {
     } finally {
       setLoading(false);
     }
-  }, [period, branchId]);
+  }, [period, cityFilter, branchId]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
 
@@ -726,6 +793,36 @@ function RekapBulanan({ branches }) {
 
   return (
     <div>
+      {/* Area / Kota Category Pills (Bandung / Cimahi) */}
+      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '12px', alignItems: 'center' }}>
+        <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-muted)', marginRight: '4px' }}>📍 Area Cabang:</span>
+        {['', ...areaOptions].map((area) => {
+          const active = cityFilter === area;
+          return (
+            <button
+              key={area || 'all'}
+              type="button"
+              onClick={() => {
+                setCityFilter(area);
+                setBranchId('');
+              }}
+              style={{
+                padding: '6px 14px',
+                borderRadius: '20px',
+                border: active ? '1.5px solid var(--primary)' : '1px solid var(--border-color)',
+                background: active ? 'var(--primary)' : 'var(--bg-surface)',
+                color: active ? '#fff' : 'var(--text-secondary)',
+                fontSize: '12.5px',
+                fontWeight: active ? 700 : 600,
+                cursor: 'pointer',
+              }}
+            >
+              {area ? area : 'Semua Area'}
+            </button>
+          );
+        })}
+      </div>
+
       {/* Filters + Sync */}
       <div className="glass-panel" style={{ padding: '16px 20px', marginBottom: '16px', display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'flex-end' }}>
         <div>
@@ -735,10 +832,10 @@ function RekapBulanan({ branches }) {
           </select>
         </div>
         <div>
-          <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px', display: 'block', marginBottom: '4px' }}>Cabang</label>
+          <label style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px', display: 'block', marginBottom: '4px' }}>Cabang {cityFilter ? `(${cityFilter})` : ''}</label>
           <select style={{ ...inputS, width: '200px', maxWidth: '100%', padding: '9px 13px' }} value={branchId} onChange={e => setBranchId(e.target.value)}>
-            <option value="">Semua Cabang</option>
-            {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+            <option value="">{cityFilter ? `Semua Cabang ${cityFilter}` : 'Semua Cabang'}</option>
+            {filteredBranches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
           </select>
         </div>
         <button
@@ -807,7 +904,14 @@ function RekapBulanan({ branches }) {
                         <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{emp.name}</div>
                         <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{emp.position || emp.employee_type}</div>
                       </td>
-                      <td style={{ fontSize: '13px', color: 'var(--text-muted)' }}>{emp.branch_name || '—'}</td>
+                      <td style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
+          <div>{emp.branch_name || '—'}</div>
+          {emp.branch_city && (
+            <span style={{ fontSize: '10px', fontWeight: 700, padding: '1px 6px', borderRadius: '6px', background: String(emp.branch_city).toLowerCase().includes('cimahi') ? 'rgba(20,184,166,0.14)' : 'rgba(99,102,241,0.14)', color: String(emp.branch_city).toLowerCase().includes('cimahi') ? '#14b8a6' : '#818cf8' }}>
+              {emp.branch_city}
+            </span>
+          )}
+        </td>
                       <td style={{ textAlign: 'center' }}>
                         <span style={{ color: '#10b981', fontWeight: 700 }}>{emp.days_hadir || 0}</span>
                       </td>
