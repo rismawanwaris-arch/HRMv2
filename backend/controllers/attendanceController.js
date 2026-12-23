@@ -122,8 +122,8 @@ exports.upsertDaily = async (req, res) => {
       status = computed.status;
       is_late = computed.is_late;
     } else {
-      // Manual status: Tidak Hadir, Izin, Sakit, Cuti
-      const allowed = ['Tidak Hadir', 'Izin', 'Sakit', 'Cuti'];
+      // Manual status: Tidak Hadir, Izin, Sakit, Cuti, Libur
+      const allowed = ['Tidak Hadir', 'Izin', 'Sakit', 'Cuti', 'Libur'];
       status = allowed.includes(bodyStatus) ? bodyStatus : 'Tidak Hadir';
       is_late = 0;
     }
@@ -200,6 +200,7 @@ exports.getMonthlySummary = async (req, res) => {
              COUNT(CASE WHEN d.status = 'Izin' THEN 1 END) AS days_izin,
              COUNT(CASE WHEN d.status = 'Sakit' THEN 1 END) AS days_sakit,
              COUNT(CASE WHEN d.status = 'Cuti' THEN 1 END) AS days_cuti,
+             COUNT(CASE WHEN d.status = 'Libur' THEN 1 END) AS days_libur,
              COUNT(CASE WHEN d.is_late = 1 THEN 1 END) AS late_count,
              a.id AS record_id, a.days_absent, a.late_count AS rec_late_count,
              a.cash_advance, a.fake_money,

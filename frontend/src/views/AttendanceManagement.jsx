@@ -11,6 +11,7 @@ const STATUS_COLORS = {
   'Izin':        { bg: 'rgba(99,102,241,0.15)',  color: '#6366f1' },
   'Sakit':       { bg: 'rgba(59,130,246,0.15)',  color: '#3b82f6' },
   'Cuti':        { bg: 'rgba(20,184,166,0.15)',  color: '#14b8a6' },
+  'Libur':       { bg: 'rgba(168,85,247,0.15)',  color: '#a855f7' },
   'Belum Absen': { bg: 'rgba(107,114,128,0.1)',  color: '#6b7280' },
 };
 
@@ -211,6 +212,7 @@ function InputHarian({ branches }) {
   const hadir = sudahRows.filter(r => (saved[r.id] || r.status) === 'Hadir').length;
   const telat = sudahRows.filter(r => (saved[r.id] || r.status) === 'Telat').length;
   const absen = sudahRows.filter(r => (saved[r.id] || r.status) === 'Tidak Hadir').length;
+  const libur = sudahRows.filter(r => (saved[r.id] || r.status) === 'Libur').length;
 
   const renderRow = (emp) => {
     const e = edits[emp.id] || {};
@@ -302,6 +304,7 @@ function InputHarian({ branches }) {
               <option value="Izin">Izin</option>
               <option value="Sakit">Sakit</option>
               <option value="Cuti">Cuti</option>
+              <option value="Libur">Libur</option>
             </select>
           )}
         </td>
@@ -406,6 +409,7 @@ function InputHarian({ branches }) {
           <span style={{ fontSize: '13px', color: '#10b981', fontWeight: 600 }}>{hadir} Hadir</span>
           <span style={{ fontSize: '13px', color: '#f59e0b', fontWeight: 600 }}>{telat} Telat</span>
           <span style={{ fontSize: '13px', color: '#ef4444', fontWeight: 600 }}>{absen} Absen</span>
+          <span style={{ fontSize: '13px', color: '#a855f7', fontWeight: 600 }}>{libur} Libur</span>
         </div>
       </div>
 
@@ -568,6 +572,7 @@ function DetailModal({ emp, period, onClose }) {
     izin: details.filter(d => d.status === 'Izin').length,
     sakit: details.filter(d => d.status === 'Sakit').length,
     cuti: details.filter(d => d.status === 'Cuti').length,
+    libur: details.filter(d => d.status === 'Libur').length,
   };
 
   return createPortal(
@@ -609,6 +614,7 @@ function DetailModal({ emp, period, onClose }) {
                 ['Izin', ringkasan.izin, '#6366f1'],
                 ['Sakit', ringkasan.sakit, '#3b82f6'],
                 ['Cuti', ringkasan.cuti, '#14b8a6'],
+                ['Libur', ringkasan.libur, '#a855f7'],
               ].map(([lbl, val, clr]) => (
                 <div key={lbl} style={{
                   background: `${clr}18`, border: `1px solid ${clr}30`,
@@ -885,6 +891,7 @@ function RekapBulanan({ branches }) {
                   <th style={{ textAlign: 'center' }}>Izin</th>
                   <th style={{ textAlign: 'center' }}>Sakit</th>
                   <th style={{ textAlign: 'center' }}>Cuti</th>
+                  <th style={{ textAlign: 'center' }}>Libur</th>
                   <th style={{ textAlign: 'right', color: '#f59e0b' }}>Pot. Absen</th>
                   <th style={{ textAlign: 'right', color: '#ef4444' }}>ASBEN</th>
                   <th style={{ textAlign: 'right' }}>Kasbon (Rp)</th>
@@ -924,6 +931,7 @@ function RekapBulanan({ branches }) {
                       <td style={{ textAlign: 'center', color: '#6366f1' }}>{emp.days_izin || 0}</td>
                       <td style={{ textAlign: 'center', color: '#3b82f6' }}>{emp.days_sakit || 0}</td>
                       <td style={{ textAlign: 'center', color: '#14b8a6' }}>{emp.days_cuti || 0}</td>
+                      <td style={{ textAlign: 'center', color: '#a855f7', fontWeight: emp.days_libur > 0 ? 600 : 400 }}>{emp.days_libur || 0}</td>
                       <td style={{ textAlign: 'right', color: '#f59e0b', fontWeight: 600 }}>
                         {emp.deduction_absent != null ? `Rp ${fmt(emp.deduction_absent)}` : '—'}
                       </td>

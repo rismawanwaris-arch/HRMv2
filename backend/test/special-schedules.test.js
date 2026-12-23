@@ -139,4 +139,21 @@ describe('Sunday & Special Date Custom Work Schedules', () => {
     assert.ok(monthlyCimahi.body.data.some((r) => r.id === cimahiId));
     assert.ok(!monthlyCimahi.body.data.some((r) => r.id === regEmpId));
   });
+
+  it('PUT /api/attendance/daily supports Libur status without absent deduction and counts days_libur in monthly summary', async () => {
+    const saveLibur = await api
+      .put(`/api/attendance/daily/${regEmpId}/2026-04-12`)
+      .send({ shift: 'Pagi', check_in_time: '', status: 'Libur', notes: 'Jadwal libur mingguan' });
+    assert.equal(saveLibur.status, 200);
+    assert.equal(saveLibur.body.data.status, 'Libur');
+    assert.equal(saveLibur.body.data.is_late, 0);
+
+    const monthly = await api.get('/api/attendance/monthly?period=2026-04');
+    assert.equal(monthly.status, 200);
+    const empRow = monthly.body.data.find((r) => r.id === regEmpId);
+    assert.ok(empRow);
+    assert.equal(empRow.days_libur, 1);
+    assert.equal(empRow.days_tidak_hadir, 0);
+    assert.equal(empRow.deduction_absent, 0);
+  });
 });

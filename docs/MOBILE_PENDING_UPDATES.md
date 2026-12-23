@@ -20,6 +20,11 @@ Dokumen ini menjadi catatan tunggal setiap perubahan fitur/API di Website & Back
     5. Tambahkan *sliding refresh* ke `POST /mobile/session/refresh` saat sisa token `< 30 menit`.
   - **Panduan Lengkap:** [`docs/FLUTTER_SESSION_MANAGEMENT_GUIDE.md`](./FLUTTER_SESSION_MANAGEMENT_GUIDE.md)
 
+- [ ] **`[OPSIONAL]` Status Absensi "Libur"** *(2026-12-23)*
+  - **Ringkasan:** `PUT /api/attendance/daily/:employeeId/:date` kini mendukung status `Libur` (tanpa potongan absen/telat) dan `GET /api/attendance/monthly` mengembalikan `days_libur`. 100% *backward compatible* dengan APK lama.
+  - **Yang perlu dilakukan di Flutter (opsional):**
+    1. Tambahkan styling badge/warna khusus untuk status `Libur` di tampilan daftar/riwayat absensi Flutter bila belum ada fallback warna untuk status baru.
+
 - [ ] **`[OPSIONAL]` Filter Area / Kota Cabang (Bandung / Cimahi) pada Absensi** *(2026-12-23)*
   - **Ringkasan:** `GET /api/attendance/daily`, `GET /api/attendance/monthly`, dan `GET /api/mobile/attendance/today` kini mendukung query parameter opsional `city` (contoh: `?city=Bandung` atau `?city=Cimahi`) serta mengembalikan `branch_city`. 100% *backward compatible* dengan APK lama.
   - **Yang perlu dilakukan di Flutter (opsional):**
