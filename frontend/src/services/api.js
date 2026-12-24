@@ -586,6 +586,7 @@ export const attendanceApi = {
   },
   upsertDaily: (employeeId, date, data) => api.put(`/attendance/daily/${employeeId}/${date}`, data),
   createBackup: (data) => api.post('/attendance/backup', data),
+  toggleBackupCharge: (id, chargeReplaced) => api.patch(`/attendance/backup/${id}/charge`, { charge_replaced: chargeReplaced }),
   deleteBackup: (id) => api.delete(`/attendance/backup/${id}`),
 
   // Monthly summary (aggregated from daily)

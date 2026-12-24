@@ -644,11 +644,15 @@ async function initDb() {
           created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
       `);
-      const penaltyCount = await query.get('SELECT COUNT(*) as count FROM late_penalty_rules');
-      if (penaltyCount.count === 0) {
-        await query.run('INSERT INTO late_penalty_rules (min_count, max_count, penalty_per_occurrence) VALUES (?, ?, ?)', [1, 3, 0]);
-        await query.run('INSERT INTO late_penalty_rules (min_count, max_count, penalty_per_occurrence) VALUES (?, ?, ?)', [4, 5, 25000]);
-        await query.run('INSERT INTO late_penalty_rules (min_count, max_count, penalty_per_occurrence) VALUES (?, ?, ?)', [6, null, 50000]);
+      const penaltySeeded = await query.get("SELECT value FROM system_settings WHERE key = 'late_penalty_rules_seeded'");
+      if (!penaltySeeded) {
+        const penaltyCount = await query.get('SELECT COUNT(*) as count FROM late_penalty_rules');
+        if (penaltyCount.count === 0) {
+          await query.run('INSERT INTO late_penalty_rules (min_count, max_count, penalty_per_occurrence) VALUES (?, ?, ?)', [1, 3, 0]);
+          await query.run('INSERT INTO late_penalty_rules (min_count, max_count, penalty_per_occurrence) VALUES (?, ?, ?)', [4, 5, 25000]);
+          await query.run('INSERT INTO late_penalty_rules (min_count, max_count, penalty_per_occurrence) VALUES (?, ?, ?)', [6, null, 50000]);
+        }
+        await query.run("INSERT OR IGNORE INTO system_settings (key, value) VALUES ('late_penalty_rules_seeded', '1')");
       }
 
       // Employees table (separate from candidates — full HR employee records)

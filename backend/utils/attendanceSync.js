@@ -303,6 +303,18 @@ async function syncEmployeePeriod(employeeId, period, settings, rules) {
   }
 }
 
+/**
+ * Re-sync all existing attendance_records rows (used when penalty rules change).
+ */
+async function syncAllExistingAttendancePeriods() {
+  const settings = await getSettings();
+  const rules = await getPenaltyRules();
+  const pairs = await query.all('SELECT DISTINCT employee_id, period FROM attendance_records');
+  for (const row of pairs) {
+    await syncEmployeePeriod(row.employee_id, row.period, settings, rules);
+  }
+}
+
 module.exports = {
   CS_SHIFT_SCHEDULES,
   getCsSchedules,
@@ -315,4 +327,5 @@ module.exports = {
   normalizeTimeHHMM,
   computeStatus,
   syncEmployeePeriod,
+  syncAllExistingAttendancePeriods,
 };

@@ -11,6 +11,7 @@ router.put('/daily/:employeeId/:date', ctrl.upsertDaily);
 
 // Backup sessions (employee works a shift at another branch)
 router.post('/backup', ctrl.createBackup);
+router.patch('/backup/:id/charge', ctrl.toggleBackupCharge);
 router.delete('/backup/:id', ctrl.deleteBackup);
 
 // Monthly summary and per-employee detail

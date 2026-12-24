@@ -239,6 +239,16 @@ function InputHarian({ branches }) {
     }
   };
 
+  const handleToggleBackupCharge = async (b) => {
+    try {
+      const res = await attendanceApi.toggleBackupCharge(b.id, !b.charge_replaced);
+      if (res.success) fetchRows();
+      else alert(res.message || 'Gagal mengubah opsi potongan backup.');
+    } catch (err) {
+      alert(err.message || 'Gagal mengubah opsi potongan backup.');
+    }
+  };
+
   const handleDeleteBackup = async (b) => {
     if (!window.confirm(`Hapus sesi backup ${b.employee_name} (${b.shift}) di ${b.branch_name}?`)) return;
     try {
@@ -666,11 +676,25 @@ function InputHarian({ branches }) {
                           {b.replaced_name ? (
                             <div>
                               <span style={{ fontWeight: 600 }}>{b.replaced_name}</span>
-                              {Boolean(b.charge_replaced) && (
-                                <span style={{ marginLeft: '6px', background: 'rgba(249,115,22,0.14)', color: '#f97316', padding: '1px 6px', borderRadius: '6px', fontSize: '10px', fontWeight: 700 }}>
-                                  Potong Ybs
-                                </span>
-                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleToggleBackupCharge(b)}
+                                title="Klik untuk ubah: Potong gaji karyawan yang digantikan (Skema A) vs Ditanggung Kantor"
+                                style={{
+                                  marginLeft: '6px',
+                                  background: b.charge_replaced ? 'rgba(249,115,22,0.14)' : 'rgba(148,163,184,0.14)',
+                                  border: `1px solid ${b.charge_replaced ? 'rgba(249,115,22,0.3)' : 'rgba(148,163,184,0.3)'}`,
+                                  color: b.charge_replaced ? '#f97316' : 'var(--text-muted)',
+                                  padding: '1px 7px',
+                                  borderRadius: '6px',
+                                  fontSize: '10px',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                  fontFamily: 'inherit',
+                                }}
+                              >
+                                {b.charge_replaced ? 'Potong Ybs' : 'Ditanggung Kantor'}
+                              </button>
                               {b.replaced_status === 'Belum Absen' && (
                                 <div style={{ fontSize: '10.5px', color: '#f59e0b', fontWeight: 700 }}>
                                   ⚠ Belum ada status (isi Izin/Sakit/Libur/Tdk Hadir)

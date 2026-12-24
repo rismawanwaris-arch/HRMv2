@@ -250,6 +250,7 @@ exports.createPenaltyRule = async (req, res) => {
       'INSERT INTO late_penalty_rules (min_count, max_count, penalty_per_occurrence) VALUES (?, ?, ?)',
       [minVal, maxVal, penVal]
     );
+    await require('../utils/attendanceSync').syncAllExistingAttendancePeriods();
     const rule = await query.get('SELECT * FROM late_penalty_rules WHERE id = ?', [result.id]);
     res.json({ success: true, data: rule, message: 'Aturan denda berhasil ditambahkan.' });
   } catch (error) {
@@ -284,6 +285,7 @@ exports.updatePenaltyRule = async (req, res) => {
       'UPDATE late_penalty_rules SET min_count = ?, max_count = ?, penalty_per_occurrence = ? WHERE id = ?',
       [minVal, maxVal, penVal, id]
     );
+    await require('../utils/attendanceSync').syncAllExistingAttendancePeriods();
     const rule = await query.get('SELECT * FROM late_penalty_rules WHERE id = ?', [id]);
     res.json({ success: true, data: rule, message: 'Aturan denda berhasil diperbarui.' });
   } catch (error) {
@@ -299,6 +301,7 @@ exports.deletePenaltyRule = async (req, res) => {
     if (del.changes === 0) {
       return res.status(404).json({ success: false, message: 'Aturan denda tidak ditemukan.' });
     }
+    await require('../utils/attendanceSync').syncAllExistingAttendancePeriods();
     res.json({ success: true, message: 'Aturan denda berhasil dihapus.' });
   } catch (error) {
     console.error('API Error (delete penalty rule):', error);

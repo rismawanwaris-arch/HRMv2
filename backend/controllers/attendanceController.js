@@ -221,6 +221,50 @@ exports.createBackup = async (req, res) => {
 };
 
 /**
+ * PATCH /api/attendance/backup/:id/charge
+ * Toggle charge_replaced (Skema A) on an existing backup session and re-sync replaced employee.
+ */
+exports.toggleBackupCharge = async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    const existing = await query.get(
+      'SELECT id, replaced_employee_id, date, charge_replaced FROM attendance_backups WHERE id = ?',
+      [id]
+    );
+    if (!existing) return res.status(404).json({ success: false, message: 'Data backup tidak ditemukan.' });
+    if (!existing.replaced_employee_id) {
+      return res.status(400).json({ success: false, message: 'Sesi backup ini tidak memiliki karyawan yang digantikan.' });
+    }
+    const nextCharge =
+      req.body.charge_replaced !== undefined
+        ? (req.body.charge_replaced === true || req.body.charge_replaced === 1 || req.body.charge_replaced === '1' ? 1 : 0)
+        : (existing.charge_replaced ? 0 : 1);
+
+    await query.run(
+      'UPDATE attendance_backups SET charge_replaced = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+      [nextCharge, id]
+    );
+
+    const settings = await getSettings();
+    const startDay = parseInt(settings.payroll_period_start_day, 10) || 29;
+    const endDay = parseInt(settings.payroll_period_end_day, 10) || 28;
+    const period = getPeriodForDate(existing.date, startDay, endDay);
+    const rules = await getPenaltyRules();
+    await syncEmployeePeriod(existing.replaced_employee_id, period, settings, rules);
+
+    const updated = await query.get('SELECT * FROM attendance_backups WHERE id = ?', [id]);
+    res.json({
+      success: true,
+      data: updated,
+      message: nextCharge ? 'Potongan Skema A diaktifkan untuk karyawan yang digantikan.' : 'Potongan Skema A dinonaktifkan (ditanggung perusahaan).',
+    });
+  } catch (err) {
+    console.error('API Error (attendance toggleBackupCharge):', err);
+    res.status(500).json({ success: false, message: 'Server error.' });
+  }
+};
+
+/**
  * DELETE /api/attendance/backup/:id
  */
 exports.deleteBackup = async (req, res) => {
