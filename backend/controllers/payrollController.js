@@ -1,5 +1,6 @@
 const { query } = require('../db');
 const { calcTHP, calcBPJS, calcPPh21TER, getPeriodDateRange, getPeriodTotalDays, calcResignProratedSalary, getPeriodLabel } = require('../utils/payrollCalc');
+const { sumBackupPay, getBackupExtraDays } = require('../utils/backupRates');
 const { decryptRow } = require('../utils/fieldCrypto');
 
 function todayLocalStr() {
@@ -107,10 +108,12 @@ exports.generateEntries = async (req, res) => {
              WHERE employee_id = ? AND date BETWEEN ? AND ?`,
             [emp.id, startDate, endDate]
           );
+          const extraBackupDays = await getBackupExtraDays(emp.id, startDate, endDate);
           const effectiveDays =
             (effAgg?.normal_days || 0) +
             2 * (effAgg?.fullday_days || 0) +
-            (effAgg?.cuti_days || 0);
+            (effAgg?.cuti_days || 0) +
+            extraBackupDays;
           effectiveSalary = calcResignProratedSalary(emp.salary, effectiveDays, totalPeriodDays);
           effectiveAllowance = 0; // Karyawan resign di tengah periode tidak mendapat tunjangan
           effectiveDeductionAbsent = 0; // Sudah dihitung harian sehingga tidak dipotong dua kali
@@ -157,6 +160,9 @@ exports.generateEntries = async (req, res) => {
         const bonus_tartun = isMidPeriodResign ? 0 : (existing ? (existing.bonus_tartun || 0) : 0);
         const bonus_lain = isMidPeriodResign ? 0 : (existing ? (existing.bonus_lain || 0) : 0);
         const thr_pay = isMidPeriodResign ? 0 : (existing ? (existing.thr_pay || 0) : 0);
+        const backupSummary = isMidPeriodResign ? { total: 0, shifts: 0 } : await sumBackupPay(emp.id, startDate, endDate);
+        const bonus_backup = backupSummary.total;
+        const backup_shift_count = backupSummary.shifts;
 
         const baseWage = effectiveSalary + effectiveAllowance;
         const useBpjs = bpjsGlobal && (emp.enable_bpjs === 1 || emp.bpjs_active === 'Aktif');
@@ -172,6 +178,7 @@ exports.generateEntries = async (req, res) => {
             bonus_penjualan +
             bonus_tartun +
             bonus_lain +
+            bonus_backup +
             overtime_pay +
             thr_pay +
             bpjs.bpjs_kes_company +
@@ -186,6 +193,7 @@ exports.generateEntries = async (req, res) => {
           bonus_penjualan,
           bonus_tartun,
           bonus_lain,
+          bonus_backup,
           overtime_pay,
           reimbursement_pay,
           thr_pay,
@@ -204,7 +212,7 @@ exports.generateEntries = async (req, res) => {
           await query.run(
             `UPDATE payroll_entries SET
               branch_id=?, salary=?, allowance=?, employee_type=?,
-              bonus_penjualan=?, bonus_tartun=?, bonus_lain=?,
+              bonus_penjualan=?, bonus_tartun=?, bonus_lain=?, bonus_backup=?, backup_shift_count=?,
               overtime_pay=?, reimbursement_pay=?, thr_pay=?,
               deduction_kasbon=?, deduction_loan=?, deduction_absent=?, deduction_late=?, deduction_fake_money=?,
               bpjs_kes_emp=?, bpjs_tk_emp=?, bpjs_kes_company=?, bpjs_tk_company=?, pph21_deduction=?,
@@ -212,7 +220,7 @@ exports.generateEntries = async (req, res) => {
              WHERE id=?`,
             [
               emp.branch_id, effectiveSalary, effectiveAllowance, emp.employee_type,
-              bonus_penjualan, bonus_tartun, bonus_lain,
+              bonus_penjualan, bonus_tartun, bonus_lain, bonus_backup, backup_shift_count,
               overtime_pay, reimbursement_pay, thr_pay,
               deduction_kasbon, deduction_loan, deduction_absent, deduction_late, deduction_fake_money,
               bpjs.bpjs_kes_emp, bpjs.bpjs_tk_emp, bpjs.bpjs_kes_company, bpjs.bpjs_tk_company, pph21_deduction,
@@ -224,13 +232,13 @@ exports.generateEntries = async (req, res) => {
           await query.run(
             `INSERT INTO payroll_entries
               (payroll_period_id, period, employee_id, branch_id, employee_type,
-               salary, allowance, overtime_pay, reimbursement_pay, thr_pay,
+               salary, allowance, bonus_backup, backup_shift_count, overtime_pay, reimbursement_pay, thr_pay,
                deduction_kasbon, deduction_loan, deduction_absent, deduction_late, deduction_fake_money,
                bpjs_kes_emp, bpjs_tk_emp, bpjs_kes_company, bpjs_tk_company, pph21_deduction, take_home_pay)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
             [
               pp.id, period, emp.id, emp.branch_id, emp.employee_type,
-              effectiveSalary, effectiveAllowance, overtime_pay, reimbursement_pay, thr_pay,
+              effectiveSalary, effectiveAllowance, bonus_backup, backup_shift_count, overtime_pay, reimbursement_pay, thr_pay,
               deduction_kasbon, deduction_loan, deduction_absent, deduction_late, deduction_fake_money,
               bpjs.bpjs_kes_emp, bpjs.bpjs_tk_emp, bpjs.bpjs_kes_company, bpjs.bpjs_tk_company, pph21_deduction, thp,
             ]
@@ -329,6 +337,7 @@ exports.updateEntry = async (req, res) => {
         (updated.bonus_penjualan || 0) +
         (updated.bonus_tartun || 0) +
         (updated.bonus_lain || 0) +
+        (updated.bonus_backup || 0) +
         (updated.overtime_pay || 0) +
         (updated.thr_pay || 0) +
         bpjs.bpjs_kes_company +

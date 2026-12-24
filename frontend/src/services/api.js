@@ -474,6 +474,10 @@ export const settingsApi = {
   createSpecialSchedule: (data) => api.post('/settings/special-schedules', data),
   updateSpecialSchedule: (id, data) => api.put(`/settings/special-schedules/${id}`, data),
   deleteSpecialSchedule: (id) => api.delete(`/settings/special-schedules/${id}`),
+  getBackupRates: () => api.get('/settings/backup-rates'),
+  createBackupRate: (data) => api.post('/settings/backup-rates', data),
+  updateBackupRate: (id, data) => api.put(`/settings/backup-rates/${id}`, data),
+  deleteBackupRate: (id) => api.delete(`/settings/backup-rates/${id}`),
 };
 
 /**
@@ -581,6 +585,8 @@ export const attendanceApi = {
     return api.get(`/attendance/daily${qs ? '?' + qs : ''}`);
   },
   upsertDaily: (employeeId, date, data) => api.put(`/attendance/daily/${employeeId}/${date}`, data),
+  createBackup: (data) => api.post('/attendance/backup', data),
+  deleteBackup: (id) => api.delete(`/attendance/backup/${id}`),
 
   // Monthly summary (aggregated from daily)
   getMonthlySummary: (params) => {

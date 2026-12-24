@@ -9,6 +9,10 @@ const {
   computeStatus,
   syncEmployeePeriod,
 } = require('../utils/attendanceSync');
+const { resolveBackupRate } = require('../utils/backupRates');
+
+const BACKUP_SHIFTS_REGULAR = ['Pagi', 'Siang'];
+const BACKUP_SHIFTS_CS = ['Pagi', 'Siang', 'Sore'];
 
 /**
  * GET /api/attendance/daily?date=YYYY-MM-DD[&branch_id=N]
@@ -51,9 +55,41 @@ exports.getByDate = async (req, res) => {
       notes: r.notes || '',
     }));
     const effective = await resolveEffectiveSchedule(date, settings);
+
+    // Backup sessions (employees working at this branch on loan from other branches)
+    let backupSql = `
+      SELECT ab.id, ab.employee_id, ab.date, ab.shift, ab.branch_id, ab.check_in_time, ab.status, ab.is_late,
+             ab.replaced_employee_id, ab.rate_amount, ab.notes,
+             e.name AS employee_name, e.position, e.employee_type,
+             hb.name AS home_branch_name, hb.city AS home_branch_city,
+             tb.name AS branch_name, tb.city AS branch_city,
+             re.name AS replaced_name,
+             (SELECT d2.status FROM daily_attendance d2 WHERE d2.employee_id = ab.replaced_employee_id AND d2.date = ab.date) AS replaced_status
+      FROM attendance_backups ab
+      JOIN employees e ON e.id = ab.employee_id
+      LEFT JOIN branches hb ON hb.id = e.branch_id
+      JOIN branches tb ON tb.id = ab.branch_id
+      LEFT JOIN employees re ON re.id = ab.replaced_employee_id
+      WHERE ab.date = ?
+    `;
+    const backupParams = [date];
+    if (branch_id) { backupSql += ' AND ab.branch_id = ?'; backupParams.push(branch_id); }
+    if (city && String(city).trim() !== '') {
+      backupSql += " AND LOWER(TRIM(COALESCE(tb.city, ''))) LIKE LOWER(?)";
+      backupParams.push(`%${String(city).trim()}%`);
+    }
+    backupSql += ' ORDER BY tb.name ASC, ab.shift ASC, e.name ASC';
+    const backupRows = await query.all(backupSql, backupParams);
+    const backupSessions = backupRows.map(b => ({
+      ...b,
+      is_cs: isCsEmployee({ position: b.position, employee_type: b.employee_type }),
+      replaced_status: b.replaced_employee_id ? (b.replaced_status || 'Belum Absen') : null,
+    }));
+
     res.json({
       success: true,
       data: result,
+      backup_sessions: backupSessions,
       cutoffs: effective.regular,
       cs_cutoffs: {
         pagi: effective.cs.Pagi.cutoff,
@@ -72,6 +108,109 @@ exports.getByDate = async (req, res) => {
     });
   } catch (err) {
     console.error('API Error (attendance getByDate):', err);
+    res.status(500).json({ success: false, message: 'Server error.' });
+  }
+};
+
+/**
+ * POST /api/attendance/backup
+ * Body: { employee_id, date, shift, branch_id, check_in_time?, replaced_employee_id?, notes? }
+ * Records an employee working a shift at another branch (backup). Rate is snapshotted from backup_rate_rules.
+ */
+exports.createBackup = async (req, res) => {
+  try {
+    const employeeId = parseInt(req.body.employee_id, 10);
+    const branchId = parseInt(req.body.branch_id, 10);
+    const date = String(req.body.date || '').trim();
+    const shift = String(req.body.shift || '').trim();
+    const replacedId = req.body.replaced_employee_id ? parseInt(req.body.replaced_employee_id, 10) : null;
+    const notes = req.body.notes ? String(req.body.notes).slice(0, 300) : null;
+
+    if (!employeeId || !branchId) return res.status(400).json({ success: false, message: 'Karyawan dan cabang tujuan wajib diisi.' });
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ success: false, message: 'Format tanggal harus YYYY-MM-DD.' });
+
+    const emp = await query.get(
+      `SELECT e.id, e.name, e.position, e.employee_type, e.branch_id, b.name AS branch_name
+       FROM employees e LEFT JOIN branches b ON e.branch_id = b.id
+       WHERE e.id = ? AND e.status = 'Active'`,
+      [employeeId]
+    );
+    if (!emp) return res.status(404).json({ success: false, message: 'Karyawan tidak ditemukan atau tidak aktif.' });
+    const isCs = isCsEmployee(emp);
+
+    const allowedShifts = isCs ? BACKUP_SHIFTS_CS : BACKUP_SHIFTS_REGULAR;
+    if (!allowedShifts.includes(shift)) {
+      return res.status(400).json({ success: false, message: `Shift backup harus salah satu dari: ${allowedShifts.join(', ')}.` });
+    }
+
+    const branch = await query.get("SELECT id, name, city FROM branches WHERE id = ? AND status = 'Active'", [branchId]);
+    if (!branch) return res.status(404).json({ success: false, message: 'Cabang tujuan tidak ditemukan atau tidak aktif.' });
+    if (emp.branch_id && Number(emp.branch_id) === branchId) {
+      return res.status(400).json({ success: false, message: 'Cabang tujuan sama dengan cabang asal karyawan. Gunakan Input Harian biasa.' });
+    }
+
+    if (replacedId) {
+      if (replacedId === employeeId) return res.status(400).json({ success: false, message: 'Karyawan yang digantikan tidak boleh sama dengan karyawan backup.' });
+      const replaced = await query.get('SELECT id FROM employees WHERE id = ?', [replacedId]);
+      if (!replaced) return res.status(404).json({ success: false, message: 'Karyawan yang digantikan tidak ditemukan.' });
+    }
+
+    let cleanTime = '';
+    if (req.body.check_in_time && String(req.body.check_in_time).trim() !== '') {
+      const normalized = normalizeTimeHHMM(req.body.check_in_time);
+      if (!normalized) return res.status(400).json({ success: false, message: 'Format jam masuk harus HH:MM (contoh 14:20).' });
+      cleanTime = normalized;
+    }
+
+    const dup = await query.get('SELECT id FROM attendance_backups WHERE employee_id = ? AND date = ? AND shift = ?', [employeeId, date, shift]);
+    if (dup) {
+      return res.status(409).json({ success: false, message: `${emp.name} sudah tercatat backup shift ${shift} pada ${date}.` });
+    }
+
+    const settings = await getSettings();
+    const effectiveSchedule = await resolveEffectiveSchedule(date, settings);
+    let status = 'Hadir';
+    let isLate = 0;
+    if (cleanTime) {
+      const computed = computeStatus(shift, cleanTime, settings, isCs, effectiveSchedule);
+      status = computed.status;
+      isLate = computed.is_late;
+    }
+
+    const rule = await resolveBackupRate(branch, date);
+    const rate = rule ? Math.round(rule.amount_per_shift || 0) : 0;
+
+    const result = await query.run(
+      `INSERT INTO attendance_backups
+        (employee_id, date, shift, branch_id, check_in_time, status, is_late, replaced_employee_id, rate_amount, rate_rule_id, notes, created_by)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [employeeId, date, shift, branchId, cleanTime || null, status, isLate, replacedId, rate, rule ? rule.id : null, notes, req.user?.username || null]
+    );
+    const created = await query.get('SELECT * FROM attendance_backups WHERE id = ?', [result.id]);
+    res.status(201).json({
+      success: true,
+      data: created,
+      message: `Backup ${emp.name} (${shift}) di ${branch.name} tersimpan${rate ? `, upah backup Rp ${rate.toLocaleString('id-ID')}` : ''}.`,
+      rate_missing: !rule,
+    });
+  } catch (err) {
+    console.error('API Error (attendance createBackup):', err);
+    res.status(500).json({ success: false, message: 'Server error.' });
+  }
+};
+
+/**
+ * DELETE /api/attendance/backup/:id
+ */
+exports.deleteBackup = async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    const existing = await query.get('SELECT id FROM attendance_backups WHERE id = ?', [id]);
+    if (!existing) return res.status(404).json({ success: false, message: 'Data backup tidak ditemukan.' });
+    await query.run('DELETE FROM attendance_backups WHERE id = ?', [id]);
+    res.json({ success: true, message: 'Data backup dihapus.' });
+  } catch (err) {
+    console.error('API Error (attendance deleteBackup):', err);
     res.status(500).json({ success: false, message: 'Server error.' });
   }
 };
@@ -209,6 +348,11 @@ exports.getMonthlySummary = async (req, res) => {
                + COUNT(CASE WHEN d.status = 'Cuti' THEN 1 END)
              ) AS effective_days,
              COUNT(CASE WHEN d.is_late = 1 THEN 1 END) AS late_count,
+             (SELECT COUNT(*) FROM attendance_backups ab WHERE ab.employee_id = e.id AND ab.date BETWEEN '${startDate}' AND '${endDate}' AND ab.status IN ('Hadir', 'Telat')) AS backup_count,
+             (SELECT COALESCE(SUM(ab.rate_amount), 0) FROM attendance_backups ab WHERE ab.employee_id = e.id AND ab.date BETWEEN '${startDate}' AND '${endDate}' AND ab.status IN ('Hadir', 'Telat')) AS backup_amount,
+             (SELECT COUNT(*) FROM attendance_backups ab WHERE ab.replaced_employee_id = e.id AND ab.date BETWEEN '${startDate}' AND '${endDate}') AS replaced_count,
+             (SELECT COUNT(DISTINCT ab.date) FROM attendance_backups ab WHERE ab.employee_id = e.id AND ab.date BETWEEN '${startDate}' AND '${endDate}' AND ab.status IN ('Hadir', 'Telat')
+               AND NOT EXISTS (SELECT 1 FROM daily_attendance dd WHERE dd.employee_id = e.id AND dd.date = ab.date AND dd.status IN ('Hadir', 'Telat', 'Cuti'))) AS backup_extra_days,
              a.id AS record_id, a.days_absent, a.late_count AS rec_late_count,
              a.cash_advance, a.fake_money,
              a.deduction_absent, a.deduction_late, a.asben_contribution, a.notes AS rec_notes
@@ -227,6 +371,9 @@ exports.getMonthlySummary = async (req, res) => {
     sql += ' GROUP BY e.id ORDER BY b.city ASC, b.name ASC, e.name ASC';
 
     const rows = await query.all(sql, params);
+    for (const r of rows) {
+      r.effective_days = (r.effective_days || 0) + (r.backup_extra_days || 0);
+    }
     res.json({
       success: true,
       data: rows,
@@ -266,9 +413,21 @@ exports.getEmployeeDailyDetail = async (req, res) => {
       'SELECT * FROM daily_attendance WHERE employee_id = ? AND date BETWEEN ? AND ? ORDER BY date ASC',
       [employeeId, startDate, endDate]
     );
+    const backups = await query.all(
+      `SELECT ab.id, ab.date, ab.shift, ab.check_in_time, ab.status, ab.is_late, ab.rate_amount, ab.notes,
+              ab.branch_id, tb.name AS branch_name, tb.city AS branch_city,
+              ab.replaced_employee_id, re.name AS replaced_name
+       FROM attendance_backups ab
+       JOIN branches tb ON tb.id = ab.branch_id
+       LEFT JOIN employees re ON re.id = ab.replaced_employee_id
+       WHERE ab.employee_id = ? AND ab.date BETWEEN ? AND ?
+       ORDER BY ab.date ASC, ab.shift ASC`,
+      [employeeId, startDate, endDate]
+    );
     res.json({
       success: true,
       data: rows,
+      backups,
       is_cs: isCs,
       period_range: { startDate, endDate, label: getPeriodLabel(period, startDay, endDay) },
       cutoffs: {

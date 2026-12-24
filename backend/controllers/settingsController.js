@@ -573,3 +573,112 @@ exports.deleteSpecialSchedule = async (req, res) => {
   }
 };
 
+function validateBackupRatePayload(body = {}) {
+  const name = String(body.name || '').trim();
+  if (!name) return { error: 'Nama aturan tarif backup wajib diisi.' };
+  const amount = Number(body.amount_per_shift);
+  if (!Number.isFinite(amount) || amount < 0) return { error: 'Nominal upah backup per shift tidak valid.' };
+  const effective_from = String(body.effective_from || '2000-01-01').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(effective_from)) return { error: 'Format effective_from harus YYYY-MM-DD.' };
+  const effective_to = body.effective_to ? String(body.effective_to).trim() : null;
+  if (effective_to && !/^\d{4}-\d{2}-\d{2}$/.test(effective_to)) return { error: 'Format effective_to harus YYYY-MM-DD.' };
+  const branch_id = body.branch_id ? parseInt(body.branch_id, 10) : null;
+  const city = branch_id ? null : (body.city ? String(body.city).trim() : null);
+  const is_active = body.is_active === false || body.is_active === 0 ? 0 : 1;
+  const notes = body.notes ? String(body.notes).trim() : null;
+  return {
+    data: {
+      name,
+      city,
+      branch_id,
+      amount_per_shift: Math.round(amount),
+      effective_from,
+      effective_to,
+      is_active,
+      notes,
+    },
+  };
+}
+
+exports.getBackupRates = async (req, res) => {
+  try {
+    const rows = await query.all(
+      `SELECT r.*, b.name AS branch_name, b.city AS branch_city
+       FROM backup_rate_rules r
+       LEFT JOIN branches b ON b.id = r.branch_id
+       ORDER BY r.is_active DESC, r.effective_from DESC, r.id DESC`
+    );
+    res.json({
+      success: true,
+      data: rows.map((r) => ({ ...r, is_active: Boolean(r.is_active) })),
+    });
+  } catch (error) {
+    console.error('API Error (getBackupRates):', error);
+    res.status(500).json({ success: false, message: 'Gagal memuat aturan tarif backup.' });
+  }
+};
+
+exports.createBackupRate = async (req, res) => {
+  try {
+    const { data, error } = validateBackupRatePayload(req.body);
+    if (error) return res.status(400).json({ success: false, message: error });
+    const result = await query.run(
+      `INSERT INTO backup_rate_rules (name, city, branch_id, amount_per_shift, effective_from, effective_to, is_active, notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [data.name, data.city, data.branch_id, data.amount_per_shift, data.effective_from, data.effective_to, data.is_active, data.notes]
+    );
+    const created = await query.get(
+      `SELECT r.*, b.name AS branch_name FROM backup_rate_rules r LEFT JOIN branches b ON b.id = r.branch_id WHERE r.id = ?`,
+      [result.id]
+    );
+    res.status(201).json({
+      success: true,
+      message: `Aturan tarif "${data.name}" berhasil ditambahkan.`,
+      data: { ...created, is_active: Boolean(created.is_active) },
+    });
+  } catch (error) {
+    console.error('API Error (createBackupRate):', error);
+    res.status(500).json({ success: false, message: 'Gagal menambahkan aturan tarif backup.' });
+  }
+};
+
+exports.updateBackupRate = async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    const existing = await query.get('SELECT * FROM backup_rate_rules WHERE id = ?', [id]);
+    if (!existing) return res.status(404).json({ success: false, message: 'Aturan tarif backup tidak ditemukan.' });
+    const { data, error } = validateBackupRatePayload({ ...existing, ...req.body });
+    if (error) return res.status(400).json({ success: false, message: error });
+    await query.run(
+      `UPDATE backup_rate_rules
+       SET name = ?, city = ?, branch_id = ?, amount_per_shift = ?, effective_from = ?, effective_to = ?, is_active = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [data.name, data.city, data.branch_id, data.amount_per_shift, data.effective_from, data.effective_to, data.is_active, data.notes, id]
+    );
+    const updated = await query.get(
+      `SELECT r.*, b.name AS branch_name FROM backup_rate_rules r LEFT JOIN branches b ON b.id = r.branch_id WHERE r.id = ?`,
+      [id]
+    );
+    res.json({
+      success: true,
+      message: `Aturan tarif "${data.name}" diperbarui.`,
+      data: { ...updated, is_active: Boolean(updated.is_active) },
+    });
+  } catch (error) {
+    console.error('API Error (updateBackupRate):', error);
+    res.status(500).json({ success: false, message: 'Gagal memperbarui aturan tarif backup.' });
+  }
+};
+
+exports.deleteBackupRate = async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    const del = await query.run('DELETE FROM backup_rate_rules WHERE id = ?', [id]);
+    if (del.changes === 0) return res.status(404).json({ success: false, message: 'Aturan tarif backup tidak ditemukan.' });
+    res.json({ success: true, message: 'Aturan tarif backup dihapus.' });
+  } catch (error) {
+    console.error('API Error (deleteBackupRate):', error);
+    res.status(500).json({ success: false, message: 'Gagal menghapus aturan tarif backup.' });
+  }
+};
+

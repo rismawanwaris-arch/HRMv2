@@ -15,5 +15,9 @@ router.get('/special-schedules', ctrl.getSpecialSchedules);
 router.post('/special-schedules', ctrl.createSpecialSchedule);
 router.put('/special-schedules/:id', ctrl.updateSpecialSchedule);
 router.delete('/special-schedules/:id', ctrl.deleteSpecialSchedule);
+router.get('/backup-rates', ctrl.getBackupRates);
+router.post('/backup-rates', ctrl.createBackupRate);
+router.put('/backup-rates/:id', ctrl.updateBackupRate);
+router.delete('/backup-rates/:id', ctrl.deleteBackupRate);
 
 module.exports = router;

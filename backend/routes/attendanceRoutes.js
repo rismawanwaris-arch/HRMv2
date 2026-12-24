@@ -9,6 +9,10 @@ const FINANCE = ['finance', 'master'];
 router.get('/daily', ctrl.getByDate);
 router.put('/daily/:employeeId/:date', ctrl.upsertDaily);
 
+// Backup sessions (employee works a shift at another branch)
+router.post('/backup', ctrl.createBackup);
+router.delete('/backup/:id', ctrl.deleteBackup);
+
 // Monthly summary and per-employee detail
 router.get('/monthly', ctrl.getMonthlySummary);
 router.get('/daily-detail/:employeeId', ctrl.getEmployeeDailyDetail);

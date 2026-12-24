@@ -71,6 +71,7 @@ function SlipModal({ slip, onClose }) {
     (slip.bonus_penjualan || 0) +
     (slip.bonus_tartun || 0) +
     (slip.bonus_lain || 0) +
+    (slip.bonus_backup || 0) +
     (slip.overtime_pay || 0) +
     (slip.reimbursement_pay || 0) +
     (slip.thr_pay || 0);
@@ -116,11 +117,12 @@ function SlipModal({ slip, onClose }) {
           <Row label="Tunjangan" value={fmtRp(slip.allowance)} />
           <RowTotal label="TOTAL PENGHASILAN" value={fmtRp(gross)} />
 
-          {(slip.bonus_penjualan > 0 || slip.bonus_tartun > 0 || slip.bonus_lain > 0 || slip.overtime_pay > 0 || slip.reimbursement_pay > 0 || slip.thr_pay > 0) && <>
+          {(slip.bonus_penjualan > 0 || slip.bonus_tartun > 0 || slip.bonus_lain > 0 || slip.bonus_backup > 0 || slip.overtime_pay > 0 || slip.reimbursement_pay > 0 || slip.thr_pay > 0) && <>
             <p style={{ margin: '8px 0 6px', fontWeight: 700, color: 'var(--text-secondary)', fontSize: '11px', textTransform: 'uppercase' }}>Bonus &amp; Tambahan</p>
             {slip.bonus_penjualan > 0 && <Row label="Bonus Penjualan" value={fmtRp(slip.bonus_penjualan)} />}
             {slip.bonus_tartun > 0 && <Row label="Bonus Tartun" value={fmtRp(slip.bonus_tartun)} />}
             {slip.bonus_lain > 0 && <Row label={slip.bonus_lain_label || 'Bonus Lain'} value={fmtRp(slip.bonus_lain)} />}
+            {slip.bonus_backup > 0 && <Row label={`Bonus Backup (${slip.backup_shift_count || 0} shift)`} value={fmtRp(slip.bonus_backup)} />}
             {slip.overtime_pay > 0 && <Row label="Lembur (PP 35/2021)" value={fmtRp(slip.overtime_pay)} />}
             {slip.reimbursement_pay > 0 && <Row label="Reimbursement / Klaim" value={fmtRp(slip.reimbursement_pay)} />}
             {slip.thr_pay > 0 && <Row label="THR" value={fmtRp(slip.thr_pay)} />}
@@ -394,7 +396,7 @@ export default function PayrollManagement() {
   const filteredRekapTHP = filteredSummaryData.reduce((s, r) => s + (r.total_thp || 0), 0);
 
   const totalGross = filteredEntries.reduce((s, e) => s + (e.salary || 0) + (e.allowance || 0), 0);
-  const totalBonus = filteredEntries.reduce((s, e) => s + (e.bonus_penjualan || 0) + (e.bonus_tartun || 0) + (e.bonus_lain || 0) + (e.overtime_pay || 0) + (e.reimbursement_pay || 0) + (e.thr_pay || 0), 0);
+  const totalBonus = filteredEntries.reduce((s, e) => s + (e.bonus_penjualan || 0) + (e.bonus_tartun || 0) + (e.bonus_lain || 0) + (e.bonus_backup || 0) + (e.overtime_pay || 0) + (e.reimbursement_pay || 0) + (e.thr_pay || 0), 0);
   const totalPot = filteredEntries.reduce((s, e) => s + (e.deduction_kasbon || 0) + (e.deduction_loan || 0) + (e.deduction_absent || 0) + (e.deduction_late || 0) + (e.deduction_fake_money || 0) + (e.bpjs_kes_emp || 0) + (e.bpjs_tk_emp || 0) + (e.pph21_deduction || 0), 0);
   const totalTHP = filteredEntries.reduce((s, e) => s + (e.take_home_pay || 0), 0);
 
@@ -534,7 +536,7 @@ export default function PayrollManagement() {
                 </thead>
                 <tbody>
                   {filteredEntries.map(e => {
-                    const bonus = (e.bonus_penjualan || 0) + (e.bonus_tartun || 0) + (e.bonus_lain || 0) + (e.overtime_pay || 0) + (e.reimbursement_pay || 0) + (e.thr_pay || 0);
+                    const bonus = (e.bonus_penjualan || 0) + (e.bonus_tartun || 0) + (e.bonus_lain || 0) + (e.bonus_backup || 0) + (e.overtime_pay || 0) + (e.reimbursement_pay || 0) + (e.thr_pay || 0);
                     const pot = (e.deduction_kasbon || 0) + (e.deduction_loan || 0) + (e.deduction_absent || 0) + (e.deduction_late || 0) + (e.deduction_fake_money || 0) + (e.bpjs_kes_emp || 0) + (e.bpjs_tk_emp || 0) + (e.pph21_deduction || 0);
                     const bpjsEmp = (e.bpjs_kes_emp || 0) + (e.bpjs_tk_emp || 0);
                     return (
@@ -557,9 +559,9 @@ export default function PayrollManagement() {
                         <td style={{ textAlign: 'right', fontSize: '13px', color: 'var(--text-secondary)' }}>{fmtRp((e.salary || 0) + (e.allowance || 0))}</td>
                         <td style={{ textAlign: 'right', fontSize: '13px', color: '#10b981' }}>
                           <div>{bonus > 0 ? `+${fmtRp(bonus)}` : <span style={{ color: 'var(--text-muted)' }}>—</span>}</div>
-                          {(e.overtime_pay > 0 || e.reimbursement_pay > 0 || e.thr_pay > 0) && (
+                          {(e.bonus_backup > 0 || e.overtime_pay > 0 || e.reimbursement_pay > 0 || e.thr_pay > 0) && (
                             <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
-                              {[e.overtime_pay > 0 ? `Lmb ${fmt(e.overtime_pay)}` : '', e.reimbursement_pay > 0 ? `Klm ${fmt(e.reimbursement_pay)}` : '', e.thr_pay > 0 ? `THR ${fmt(e.thr_pay)}` : ''].filter(Boolean).join(' · ')}
+                              {[e.bonus_backup > 0 ? `Bck ${fmt(e.bonus_backup)} (${e.backup_shift_count || 0}×)` : '', e.overtime_pay > 0 ? `Lmb ${fmt(e.overtime_pay)}` : '', e.reimbursement_pay > 0 ? `Klm ${fmt(e.reimbursement_pay)}` : '', e.thr_pay > 0 ? `THR ${fmt(e.thr_pay)}` : ''].filter(Boolean).join(' · ')}
                             </div>
                           )}
                         </td>

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { settingsApi, adminApi, mobileSessionApi } from '../services/api';
+import { settingsApi, adminApi, mobileSessionApi, branchApi } from '../services/api';
 
 function CopyIconSwap({ isCopied }) {
   return (
@@ -151,6 +151,24 @@ export default function Settings({ currentRole = 'master' }) {
   const [revokingSessionId, setRevokingSessionId] = useState(null);
   const [revokingAllSessions, setRevokingAllSessions] = useState(false);
 
+  // Backup Rate Rules state
+  const [backupRates, setBackupRates] = useState([]);
+  const [branchesList, setBranchesList] = useState([]);
+  const [loadingBackupRates, setLoadingBackupRates] = useState(false);
+  const [showBackupRateModal, setShowBackupRateModal] = useState(false);
+  const [editingBackupRate, setEditingBackupRate] = useState(null);
+  const [savingBackupRate, setSavingBackupRate] = useState(false);
+  const [backupRateForm, setBackupRateForm] = useState({
+    name: '',
+    city: 'Bandung',
+    branch_id: '',
+    amount_per_shift: 100000,
+    effective_from: '2026-01-01',
+    effective_to: '',
+    is_active: true,
+    notes: '',
+  });
+
   useEffect(() => () => {
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
   }, []);
@@ -205,14 +223,96 @@ export default function Settings({ currentRole = 'master' }) {
   const loadSettingsData = useCallback(() => {
     setLoadingSettings(true);
     setSettingsError('');
-    Promise.all([settingsApi.getSettings(), settingsApi.getPenaltyRules()])
-      .then(([s, r]) => {
+    Promise.all([settingsApi.getSettings(), settingsApi.getPenaltyRules(), settingsApi.getBackupRates(), branchApi.getAll()])
+      .then(([s, r, br, bl]) => {
         if (s.success) setSettings(prev => ({ ...prev, ...s.data }));
         if (r.success) setRules(r.data || []);
+        if (br.success) setBackupRates(br.data || []);
+        if (bl.success) setBranchesList((bl.data || []).filter(b => b.status === 'Active'));
       })
       .catch(err => setSettingsError(err.message || 'Gagal memuat pengaturan sistem.'))
       .finally(() => setLoadingSettings(false));
   }, []);
+
+  const loadBackupRates = useCallback(async () => {
+    setLoadingBackupRates(true);
+    try {
+      const res = await settingsApi.getBackupRates();
+      if (res.success) setBackupRates(res.data || []);
+    } finally {
+      setLoadingBackupRates(false);
+    }
+  }, []);
+
+  const openAddBackupRate = () => {
+    setEditingBackupRate(null);
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    setBackupRateForm({
+      name: '',
+      city: 'Bandung',
+      branch_id: '',
+      amount_per_shift: 100000,
+      effective_from: today,
+      effective_to: '',
+      is_active: true,
+      notes: '',
+    });
+    setShowBackupRateModal(true);
+  };
+
+  const openEditBackupRate = (item) => {
+    setEditingBackupRate(item);
+    setBackupRateForm({
+      name: item.name || '',
+      city: item.city || '',
+      branch_id: item.branch_id ? String(item.branch_id) : '',
+      amount_per_shift: item.amount_per_shift ?? 0,
+      effective_from: item.effective_from || '2000-01-01',
+      effective_to: item.effective_to || '',
+      is_active: Boolean(item.is_active),
+      notes: item.notes || '',
+    });
+    setShowBackupRateModal(true);
+  };
+
+  const handleSaveBackupRate = async (e) => {
+    e.preventDefault();
+    setSavingBackupRate(true);
+    try {
+      const payload = {
+        ...backupRateForm,
+        branch_id: backupRateForm.branch_id ? parseInt(backupRateForm.branch_id, 10) : null,
+        city: backupRateForm.branch_id ? null : (backupRateForm.city || null),
+        amount_per_shift: Number(backupRateForm.amount_per_shift) || 0,
+        effective_to: backupRateForm.effective_to || null,
+      };
+      const res = editingBackupRate
+        ? await settingsApi.updateBackupRate(editingBackupRate.id, payload)
+        : await settingsApi.createBackupRate(payload);
+      if (res.success) {
+        setShowBackupRateModal(false);
+        await loadBackupRates();
+      } else {
+        alert(res.message || 'Gagal menyimpan aturan tarif backup.');
+      }
+    } catch (err) {
+      alert(err.message || 'Gagal menyimpan aturan tarif backup.');
+    } finally {
+      setSavingBackupRate(false);
+    }
+  };
+
+  const handleDeleteBackupRate = async (item) => {
+    if (!window.confirm(`Hapus aturan tarif backup "${item.name}"?`)) return;
+    try {
+      const res = await settingsApi.deleteBackupRate(item.id);
+      if (res.success) await loadBackupRates();
+      else alert(res.message || 'Gagal menghapus aturan.');
+    } catch (err) {
+      alert(err.message || 'Gagal menghapus aturan.');
+    }
+  };
 
   const handleCopy = async (text, key) => {
     if (!text) return;
@@ -1321,6 +1421,136 @@ export default function Settings({ currentRole = 'master' }) {
           </button>
         </form>
       </div>
+
+      {/* Backup Rate Rules */}
+      <div className="glass-panel" style={{ marginBottom: '24px' }}>
+        <div style={{ padding: '20px 24px', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+          <div>
+            <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: 'var(--text-primary)' }}>Tarif Upah Backup Antar Cabang</h2>
+            <p style={{ margin: '4px 0 0', fontSize: '13px', color: 'var(--text-muted)' }}>
+              Upah per shift saat karyawan membantu cabang lain. Prioritas: cabang khusus → kota tujuan → umum (tanggal berlaku terbaru).
+            </p>
+          </div>
+          <button type="button" onClick={openAddBackupRate} className="btn btn-primary" style={{ fontSize: '12.5px', padding: '8px 14px' }}>
+            + Tambah Tarif Backup
+          </button>
+        </div>
+        <div style={{ padding: '20px 24px' }}>
+          {loadingBackupRates ? (
+            <div style={{ textAlign: 'center', padding: '24px', color: 'var(--text-muted)', fontSize: '13px' }}>Memuat tarif backup...</div>
+          ) : backupRates.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: '24px', color: 'var(--text-muted)', fontSize: '13px' }}>Belum ada aturan tarif backup.</div>
+          ) : (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Nama Aturan</th>
+                    <th>Target</th>
+                    <th style={{ textAlign: 'right' }}>Nominal / Shift</th>
+                    <th>Berlaku</th>
+                    <th style={{ textAlign: 'center' }}>Status</th>
+                    <th style={{ textAlign: 'center' }}>Aksi</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {backupRates.map((item) => (
+                    <tr key={item.id}>
+                      <td>
+                        <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{item.name}</div>
+                        {item.notes && <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{item.notes}</div>}
+                      </td>
+                      <td style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
+                        {item.branch_id ? `Cabang: ${item.branch_name || '#' + item.branch_id}` : item.city ? `Kota: ${item.city}` : 'Semua Cabang'}
+                      </td>
+                      <td style={{ textAlign: 'right', fontWeight: 700, color: '#10b981', fontVariantNumeric: 'tabular-nums' }}>
+                        Rp {new Intl.NumberFormat('id-ID').format(item.amount_per_shift || 0)}
+                      </td>
+                      <td style={{ fontSize: '12px', color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                        {item.effective_from}{item.effective_to ? ` s/d ${item.effective_to}` : ' — seterusnya'}
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        <span style={{
+                          padding: '2px 8px', borderRadius: '8px', fontSize: '11px', fontWeight: 700,
+                          background: item.is_active ? 'var(--color-success-bg)' : 'rgba(107,114,128,0.15)',
+                          color: item.is_active ? 'var(--color-success)' : 'var(--text-muted)',
+                        }}>{item.is_active ? 'Aktif' : 'Nonaktif'}</span>
+                      </td>
+                      <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
+                        <button type="button" onClick={() => openEditBackupRate(item)} style={{ padding: '5px 10px', marginRight: '6px', borderRadius: '7px', border: '1px solid var(--border-color)', background: 'var(--bg-surface)', color: 'var(--text-primary)', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>
+                          Edit
+                        </button>
+                        <button type="button" onClick={() => handleDeleteBackupRate(item)} style={{ padding: '5px 10px', borderRadius: '7px', border: '1px solid rgba(239,68,68,0.35)', background: 'var(--color-danger-bg)', color: 'var(--color-danger)', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>
+                          Hapus
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {showBackupRateModal && createPortal(
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.72)', backdropFilter: 'blur(4px)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 3000, padding: '16px' }} onClick={() => !savingBackupRate && setShowBackupRateModal(false)}>
+          <div className="card" style={{ width: '100%', maxWidth: '520px', maxHeight: '90vh', overflowY: 'auto', background: 'var(--bg-surface-opaque)' }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+              <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: 'var(--text-primary)' }}>
+                {editingBackupRate ? 'Edit Tarif Backup' : 'Tambah Tarif Backup'}
+              </h3>
+              <button type="button" onClick={() => setShowBackupRateModal(false)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', fontSize: '18px', cursor: 'pointer' }}>✕</button>
+            </div>
+            <form onSubmit={handleSaveBackupRate} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '4px' }}>Nama Aturan *</label>
+                <input type="text" required placeholder="Contoh: Tarif Backup Bandung 2027" style={inputStyle} value={backupRateForm.name} onChange={e => setBackupRateForm(p => ({ ...p, name: e.target.value }))} />
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '4px' }}>Kota Tujuan (jika bukan cabang khusus)</label>
+                  <input type="text" placeholder="Bandung / Cimahi / kosong=semua" disabled={!!backupRateForm.branch_id} style={inputStyle} value={backupRateForm.branch_id ? '' : backupRateForm.city} onChange={e => setBackupRateForm(p => ({ ...p, city: e.target.value }))} />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '4px' }}>Cabang Khusus (Opsional)</label>
+                  <select style={inputStyle} value={backupRateForm.branch_id} onChange={e => setBackupRateForm(p => ({ ...p, branch_id: e.target.value }))}>
+                    <option value="">— Ikuti Kota —</option>
+                    {branchesList.map(b => <option key={b.id} value={b.id}>{b.name} ({b.city || '-'})</option>)}
+                  </select>
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '4px' }}>Nominal / Shift (Rp) *</label>
+                  <input type="number" min="0" step="1000" required style={inputStyle} value={backupRateForm.amount_per_shift} onChange={e => setBackupRateForm(p => ({ ...p, amount_per_shift: e.target.value }))} />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '4px' }}>Berlaku Mulai *</label>
+                  <input type="date" required style={inputStyle} value={backupRateForm.effective_from} onChange={e => setBackupRateForm(p => ({ ...p, effective_from: e.target.value }))} />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '4px' }}>Berlaku Sampai</label>
+                  <input type="date" style={inputStyle} value={backupRateForm.effective_to} onChange={e => setBackupRateForm(p => ({ ...p, effective_to: e.target.value }))} />
+                </div>
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '4px' }}>Catatan</label>
+                <input type="text" placeholder="Catatan perubahan tarif (opsional)" style={inputStyle} value={backupRateForm.notes} onChange={e => setBackupRateForm(p => ({ ...p, notes: e.target.value }))} />
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', cursor: 'pointer' }}>
+                <input type="checkbox" checked={backupRateForm.is_active} onChange={e => setBackupRateForm(p => ({ ...p, is_active: e.target.checked }))} />
+                <span>Aturan Aktif</span>
+              </label>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
+                <button type="button" onClick={() => setShowBackupRateModal(false)} className="btn btn-secondary">Batal</button>
+                <button type="submit" disabled={savingBackupRate} className="btn btn-primary">{savingBackupRate ? 'Menyimpan...' : 'Simpan Aturan'}</button>
+              </div>
+            </form>
+          </div>
+        </div>,
+        document.body
+      )}
 
       {/* Late Penalty Rules */}
       <div className="glass-panel">

@@ -581,6 +581,58 @@ async function initDb() {
       `);
       await query.run('CREATE INDEX IF NOT EXISTS idx_special_schedules_date ON special_work_schedules(date)').catch(() => {});
 
+      // Backup Rate Rules (upah backup per shift — dapat diubah tanpa mengubah data lama)
+      await query.run(`
+        CREATE TABLE IF NOT EXISTS backup_rate_rules (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL,
+          city TEXT,
+          branch_id INTEGER REFERENCES branches(id),
+          amount_per_shift REAL NOT NULL DEFAULT 0,
+          effective_from TEXT NOT NULL DEFAULT '2000-01-01',
+          effective_to TEXT,
+          is_active INTEGER NOT NULL DEFAULT 1,
+          notes TEXT,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
+      const backupRuleCount = await query.get('SELECT COUNT(*) AS c FROM backup_rate_rules');
+      if (!backupRuleCount || backupRuleCount.c === 0) {
+        await query.run(
+          'INSERT INTO backup_rate_rules (name, city, amount_per_shift, effective_from, notes) VALUES (?, ?, ?, ?, ?)',
+          ['Backup Cabang Bandung', 'Bandung', 100000, '2000-01-01', 'Tarif awal']
+        );
+        await query.run(
+          'INSERT INTO backup_rate_rules (name, city, amount_per_shift, effective_from, notes) VALUES (?, ?, ?, ?, ?)',
+          ['Backup Cabang Cimahi', 'Cimahi', 70000, '2000-01-01', 'Tarif awal']
+        );
+      }
+
+      // Attendance Backups (karyawan membantu/menggantikan di cabang lain pada shift tertentu)
+      await query.run(`
+        CREATE TABLE IF NOT EXISTS attendance_backups (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          employee_id INTEGER NOT NULL REFERENCES employees(id),
+          date TEXT NOT NULL,
+          shift TEXT NOT NULL,
+          branch_id INTEGER NOT NULL REFERENCES branches(id),
+          check_in_time TEXT,
+          status TEXT NOT NULL DEFAULT 'Hadir',
+          is_late INTEGER DEFAULT 0,
+          replaced_employee_id INTEGER REFERENCES employees(id),
+          rate_amount REAL NOT NULL DEFAULT 0,
+          rate_rule_id INTEGER,
+          notes TEXT,
+          created_by TEXT,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          UNIQUE(employee_id, date, shift)
+        )
+      `);
+      await query.run('CREATE INDEX IF NOT EXISTS idx_att_backups_date ON attendance_backups(date)').catch(() => {});
+      await query.run('CREATE INDEX IF NOT EXISTS idx_att_backups_emp ON attendance_backups(employee_id)').catch(() => {});
+
       // Late Penalty Rules (ASBEN — configurable denda keterlambatan)
       await query.run(`
         CREATE TABLE IF NOT EXISTS late_penalty_rules (
@@ -1080,6 +1132,8 @@ async function initDb() {
       'ALTER TABLE payroll_entries ADD COLUMN bpjs_kes_company REAL DEFAULT 0',
       'ALTER TABLE payroll_entries ADD COLUMN bpjs_tk_company REAL DEFAULT 0',
       'ALTER TABLE payroll_entries ADD COLUMN pph21_deduction REAL DEFAULT 0',
+      'ALTER TABLE payroll_entries ADD COLUMN bonus_backup REAL DEFAULT 0',
+      'ALTER TABLE payroll_entries ADD COLUMN backup_shift_count INTEGER DEFAULT 0',
     ];
     for (const stmt of sunfishAlterColumns) {
       await query.run(stmt).catch(() => {});

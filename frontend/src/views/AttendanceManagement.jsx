@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { attendanceApi, branchApi } from '../services/api';
+import { attendanceApi, branchApi, staffApi } from '../services/api';
 
 const fmt = (n) => n != null ? new Intl.NumberFormat('id-ID').format(n) : '0';
 
@@ -91,6 +91,18 @@ function InputHarian({ branches }) {
   const [edits, setEdits] = useState({});
   const [saving, setSaving] = useState({});
   const [saved, setSaved] = useState({});
+  const [backupSessions, setBackupSessions] = useState([]);
+  const [showBackupModal, setShowBackupModal] = useState(false);
+  const [allStaff, setAllStaff] = useState([]);
+  const [savingBackup, setSavingBackup] = useState(false);
+  const [backupForm, setBackupForm] = useState({
+    employee_id: '',
+    branch_id: '',
+    shift: 'Siang',
+    check_in_time: '',
+    replaced_employee_id: '',
+    notes: '',
+  });
 
   const areaOptions = getAreaOptions(branches);
   const filteredBranches = cityFilter
@@ -109,6 +121,7 @@ function InputHarian({ branches }) {
       const res = await attendanceApi.getByDate(params);
       if (res.success) {
         setRows(res.data || []);
+        setBackupSessions(res.backup_sessions || []);
         if (res.cutoffs) {
           setCutoffs({
             pagi: res.cutoffs.pagi || res.cutoffs.morning || '06:30',
@@ -168,6 +181,70 @@ function InputHarian({ branches }) {
       return { ...p, [empId]: updated };
     });
   };
+
+  const openBackupModal = async () => {
+    setBackupForm({
+      employee_id: '',
+      branch_id: branchId || '',
+      shift: 'Siang',
+      check_in_time: '',
+      replaced_employee_id: '',
+      notes: '',
+    });
+    setShowBackupModal(true);
+    if (allStaff.length === 0) {
+      try {
+        const res = await staffApi.getAll({ status: 'Active' });
+        if (res.success) setAllStaff(res.data || []);
+      } catch {}
+    }
+  };
+
+  const handleCreateBackup = async (ev) => {
+    ev.preventDefault();
+    setSavingBackup(true);
+    try {
+      const res = await attendanceApi.createBackup({
+        employee_id: Number(backupForm.employee_id),
+        date,
+        shift: backupForm.shift,
+        branch_id: Number(backupForm.branch_id),
+        check_in_time: backupForm.check_in_time || '',
+        replaced_employee_id: backupForm.replaced_employee_id ? Number(backupForm.replaced_employee_id) : null,
+        notes: backupForm.notes || '',
+      });
+      if (res.success) {
+        setShowBackupModal(false);
+        fetchRows();
+      } else {
+        alert(res.message || 'Gagal menyimpan data backup.');
+      }
+    } catch (err) {
+      alert(err.message || 'Gagal menyimpan data backup.');
+    } finally {
+      setSavingBackup(false);
+    }
+  };
+
+  const handleDeleteBackup = async (b) => {
+    if (!window.confirm(`Hapus sesi backup ${b.employee_name} (${b.shift}) di ${b.branch_name}?`)) return;
+    try {
+      const res = await attendanceApi.deleteBackup(b.id);
+      if (res.success) fetchRows();
+      else alert(res.message || 'Gagal menghapus data backup.');
+    } catch (err) {
+      alert(err.message || 'Gagal menghapus data backup.');
+    }
+  };
+
+  const selectedBackupEmp = allStaff.find(s => String(s.id) === String(backupForm.employee_id));
+  const selectedBackupIsCs = selectedBackupEmp && (
+    /\bcs\b|customer\s*service/i.test(String(selectedBackupEmp.position || '')) ||
+    /^cs$/i.test(String(selectedBackupEmp.employee_type || ''))
+  );
+  const replacedCandidates = backupForm.branch_id
+    ? allStaff.filter(s => String(s.branch_id) === String(backupForm.branch_id) && String(s.id) !== String(backupForm.employee_id))
+    : [];
 
   const handleSave = async (emp) => {
     if (!date) {
@@ -413,12 +490,22 @@ function InputHarian({ branches }) {
             onChange={e => setSearch(e.target.value)}
           />
         </div>
-        <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap', paddingBottom: '2px' }}>
+        <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap', paddingBottom: '2px', alignItems: 'center' }}>
           <span style={{ fontSize: '13px', color: '#f59e0b', fontWeight: 700 }}>{belumRows.length} belum diisi</span>
           <span style={{ fontSize: '13px', color: '#10b981', fontWeight: 600 }}>{hadir} Hadir</span>
           <span style={{ fontSize: '13px', color: '#f59e0b', fontWeight: 600 }}>{telat} Telat</span>
           <span style={{ fontSize: '13px', color: '#ef4444', fontWeight: 600 }}>{absen} Absen</span>
           <span style={{ fontSize: '13px', color: '#a855f7', fontWeight: 600 }}>{libur} Libur</span>
+        </div>
+        <div style={{ marginLeft: 'auto' }}>
+          <button
+            type="button"
+            onClick={openBackupModal}
+            className="btn btn-primary"
+            style={{ padding: '8px 14px', fontSize: '12.5px', fontWeight: 700 }}
+          >
+            + Input Backup
+          </button>
         </div>
       </div>
 
@@ -490,7 +577,151 @@ function InputHarian({ branches }) {
               </div>
             </div>
           )}
+          {/* ── Sesi Backup Antar Cabang ── */}
+          {backupSessions.length > 0 && (
+            <div className="glass-panel" style={{ marginTop: '16px', border: '1px solid rgba(59,130,246,0.28)' }}>
+              <div style={{
+                padding: '10px 20px', borderBottom: '1px solid rgba(59,130,246,0.2)',
+                display: 'flex', alignItems: 'center', gap: '8px',
+                background: 'rgba(59,130,246,0.06)', borderRadius: '12px 12px 0 0',
+              }}>
+                <span style={{ fontSize: '13px', fontWeight: 700, color: '#3b82f6' }}>
+                  🔁 Sesi Backup Antar Cabang
+                </span>
+                <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                  — {backupSessions.length} sesi tercatat pada {date}
+                </span>
+              </div>
+              <div style={{ overflowX: 'auto' }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Karyawan Backup</th>
+                      <th>Cabang Tujuan</th>
+                      <th>Shift</th>
+                      <th style={{ textAlign: 'center' }}>Jam Masuk</th>
+                      <th style={{ textAlign: 'center' }}>Status</th>
+                      <th>Menggantikan</th>
+                      <th style={{ textAlign: 'right' }}>Upah Backup</th>
+                      <th style={{ textAlign: 'center' }}>Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {backupSessions.map(b => (
+                      <tr key={b.id}>
+                        <td>
+                          <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{b.employee_name}</div>
+                          <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                            Backup dari <strong>{b.home_branch_name || '—'}</strong>
+                          </div>
+                        </td>
+                        <td>
+                          <div style={{ fontWeight: 600, fontSize: '13px' }}>{b.branch_name}</div>
+                          {b.branch_city && <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{b.branch_city}</span>}
+                        </td>
+                        <td>
+                          <span style={{ background: 'rgba(59,130,246,0.14)', color: '#3b82f6', padding: '2px 8px', borderRadius: '8px', fontSize: '11px', fontWeight: 700 }}>
+                            {b.shift}
+                          </span>
+                        </td>
+                        <td style={{ textAlign: 'center', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{b.check_in_time || '—'}</td>
+                        <td style={{ textAlign: 'center' }}><StatusBadge status={b.status} /></td>
+                        <td style={{ fontSize: '12.5px' }}>
+                          {b.replaced_name ? (
+                            <div>
+                              <span style={{ fontWeight: 600 }}>{b.replaced_name}</span>
+                              {b.replaced_status === 'Belum Absen' && (
+                                <div style={{ fontSize: '10.5px', color: '#f59e0b', fontWeight: 700 }}>
+                                  ⚠ Belum ada status (isi Izin/Sakit/Libur/Tdk Hadir)
+                                </div>
+                              )}
+                            </div>
+                          ) : <span style={{ color: 'var(--text-muted)' }}>—</span>}
+                        </td>
+                        <td style={{ textAlign: 'right', fontWeight: 700, color: '#10b981', fontVariantNumeric: 'tabular-nums' }}>
+                          Rp {fmt(b.rate_amount || 0)}
+                        </td>
+                        <td style={{ textAlign: 'center' }}>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteBackup(b)}
+                            style={{ background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.3)', color: '#ef4444', padding: '4px 10px', borderRadius: '7px', fontSize: '11.5px', fontWeight: 600, cursor: 'pointer' }}
+                          >
+                            Hapus
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </>
+      )}
+
+      {/* Modal Input Backup */}
+      {showBackupModal && createPortal(
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.72)', backdropFilter: 'blur(4px)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 3000, padding: '16px' }} onClick={() => !savingBackup && setShowBackupModal(false)}>
+          <div className="card" style={{ width: '100%', maxWidth: '500px', maxHeight: '90vh', overflowY: 'auto', background: 'var(--bg-surface-opaque)' }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+              <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: 'var(--text-primary)' }}>🔁 Input Absen Backup ({date})</h3>
+              <button type="button" onClick={() => setShowBackupModal(false)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', fontSize: '18px', cursor: 'pointer' }}>✕</button>
+            </div>
+            <form onSubmit={handleCreateBackup} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '4px' }}>Karyawan yang Backup *</label>
+                <select required style={{ ...inputS, width: '100%' }} value={backupForm.employee_id} onChange={e => setBackupForm(p => ({ ...p, employee_id: e.target.value, shift: 'Siang' }))}>
+                  <option value="">— Pilih Karyawan —</option>
+                  {allStaff.map(s => (
+                    <option key={s.id} value={s.id}>{s.name} ({s.branch_name || 'Tanpa Cabang'} · {s.position || s.employee_type})</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '4px' }}>Cabang Tujuan (Tempat Backup) *</label>
+                <select required style={{ ...inputS, width: '100%' }} value={backupForm.branch_id} onChange={e => setBackupForm(p => ({ ...p, branch_id: e.target.value, replaced_employee_id: '' }))}>
+                  <option value="">— Pilih Cabang Tujuan —</option>
+                  {branches.map(b => (
+                    <option key={b.id} value={b.id}>{b.name} ({b.city || '-'})</option>
+                  ))}
+                </select>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '4px' }}>Shift Backup *</label>
+                  <select required style={{ ...inputS, width: '100%' }} value={backupForm.shift} onChange={e => setBackupForm(p => ({ ...p, shift: e.target.value }))}>
+                    <option value="Pagi">Pagi</option>
+                    <option value="Siang">Siang</option>
+                    {selectedBackupIsCs && <option value="Sore">Sore (CS)</option>}
+                  </select>
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '4px' }}>Jam Masuk (opsional)</label>
+                  <input type="time" style={{ ...inputS, width: '100%' }} value={backupForm.check_in_time} onChange={e => setBackupForm(p => ({ ...p, check_in_time: e.target.value }))} />
+                </div>
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '4px' }}>Menggantikan Karyawan (Opsional)</label>
+                <select style={{ ...inputS, width: '100%' }} value={backupForm.replaced_employee_id} onChange={e => setBackupForm(p => ({ ...p, replaced_employee_id: e.target.value }))}>
+                  <option value="">— Tidak spesifik / Kosongkan —</option>
+                  {replacedCandidates.map(s => (
+                    <option key={s.id} value={s.id}>{s.name} ({s.position || s.employee_type})</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '4px' }}>Catatan</label>
+                <input type="text" placeholder="Contoh: Bantu shift siang dari grup WA" style={{ ...inputS, width: '100%' }} value={backupForm.notes} onChange={e => setBackupForm(p => ({ ...p, notes: e.target.value }))} />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
+                <button type="button" onClick={() => setShowBackupModal(false)} className="btn btn-secondary">Batal</button>
+                <button type="submit" disabled={savingBackup} className="btn btn-primary">{savingBackup ? 'Menyimpan...' : 'Simpan Backup'}</button>
+              </div>
+            </form>
+          </div>
+        </div>,
+        document.body
       )}
 
       {/* Shift cutoff info */}
@@ -587,6 +818,7 @@ function buildPeriodDates(startDate, endDate) {
 
 function DetailModal({ emp, period, onClose }) {
   const [details, setDetails] = useState([]);
+  const [backups, setBackups] = useState([]);
   const [periodRange, setPeriodRange] = useState(null);
   const [isCs, setIsCs] = useState(false);
   const [cutoffs, setCutoffs] = useState({ pagi: '06:30', siang: '14:30' });
@@ -614,6 +846,7 @@ function DetailModal({ emp, period, onClose }) {
         if (!active) return;
         if (res.success) {
           setDetails(res.data || []);
+          setBackups(res.backups || []);
           if (res.period_range) setPeriodRange(res.period_range);
           setIsCs(Boolean(res.is_cs));
           if (res.cutoffs) setCutoffs(res.cutoffs);
@@ -838,7 +1071,7 @@ function DetailModal({ emp, period, onClose }) {
             <div style={{ textAlign: 'center', padding: '56px', color: 'var(--color-danger)' }}>
               ⚠ {error}
             </div>
-          ) : details.length === 0 ? (
+          ) : details.length === 0 && backups.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '56px', color: 'var(--text-muted)' }}>
               Belum ada catatan absensi untuk periode ini.
             </div>
@@ -956,6 +1189,38 @@ function DetailModal({ emp, period, onClose }) {
               </tbody>
             </table>
           )}
+
+          {backups.length > 0 && viewMode === 'list' && (
+            <div style={{ borderTop: '1px solid var(--border-color)', padding: '14px 20px', background: 'rgba(59,130,246,0.04)' }}>
+              <div style={{ fontSize: '12px', fontWeight: 700, color: '#3b82f6', marginBottom: '8px' }}>
+                🔁 Sesi Backup Cabang Lain ({backups.length} shift · Rp {fmt(backups.reduce((s, b) => s + (b.rate_amount || 0), 0))})
+              </div>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Tanggal</th>
+                    <th>Cabang Tujuan</th>
+                    <th>Shift</th>
+                    <th style={{ textAlign: 'center' }}>Jam</th>
+                    <th>Menggantikan</th>
+                    <th style={{ textAlign: 'right' }}>Upah</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {backups.map(b => (
+                    <tr key={b.id}>
+                      <td style={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{formatDate(b.date)}</td>
+                      <td style={{ fontSize: '12.5px' }}>{b.branch_name}</td>
+                      <td><span style={{ background: 'rgba(59,130,246,0.14)', color: '#3b82f6', padding: '2px 7px', borderRadius: '7px', fontSize: '11px', fontWeight: 700 }}>{b.shift}</span></td>
+                      <td style={{ textAlign: 'center', fontVariantNumeric: 'tabular-nums' }}>{b.check_in_time || '—'}</td>
+                      <td style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{b.replaced_name || '—'}</td>
+                      <td style={{ textAlign: 'right', fontWeight: 700, color: '#10b981', fontVariantNumeric: 'tabular-nums' }}>Rp {fmt(b.rate_amount || 0)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
 
         {/* Footer */}
@@ -1022,6 +1287,7 @@ function RekapBulanan({ branches }) {
       const res = await attendanceApi.getMonthlySummary(params);
       if (res.success) {
         setRows(res.data || []);
+        setBackupSessions(res.backup_sessions || []);
         const init = {};
         for (const r of (res.data || [])) {
           init[r.id] = {
@@ -1197,6 +1463,7 @@ function RekapBulanan({ branches }) {
                   <th style={{ textAlign: 'center', color: '#ec4899' }}>Fullday</th>
                   <th style={{ textAlign: 'center' }}>Libur</th>
                   <th style={{ textAlign: 'center', color: '#10b981' }}>Efektif</th>
+                  <th style={{ textAlign: 'center', color: '#3b82f6' }}>Backup</th>
                   <th style={{ textAlign: 'right', color: '#f59e0b' }}>Pot. Absen</th>
                   <th style={{ textAlign: 'right', color: '#ef4444' }}>ASBEN</th>
                   <th style={{ textAlign: 'right' }}>Kasbon (Rp)</th>
@@ -1253,6 +1520,17 @@ function RekapBulanan({ branches }) {
                         )}
                       </td>
                       <td style={{ textAlign: 'center', color: '#10b981', fontWeight: 700 }}>{emp.effective_days || 0}</td>
+                      <td style={{ textAlign: 'center', fontSize: '12px' }}>
+                        {emp.backup_count > 0 ? (
+                          <div>
+                            <span style={{ color: '#3b82f6', fontWeight: 700 }}>{emp.backup_count}×</span>
+                            <div style={{ fontSize: '10px', color: '#10b981', fontWeight: 600 }}>Rp {fmt(emp.backup_amount || 0)}</div>
+                          </div>
+                        ) : <span style={{ color: 'var(--text-muted)' }}>0</span>}
+                        {emp.replaced_count > 0 && (
+                          <div style={{ fontSize: '9.5px', color: '#f59e0b' }}>Diganti {emp.replaced_count}×</div>
+                        )}
+                      </td>
                       <td style={{ textAlign: 'right', color: '#f59e0b', fontWeight: 600 }}>
                         {emp.deduction_absent != null ? `Rp ${fmt(emp.deduction_absent)}` : '—'}
                       </td>

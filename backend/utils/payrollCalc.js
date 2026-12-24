@@ -42,6 +42,7 @@ function calcTHP(entry) {
     (entry.bonus_penjualan || 0) +
     (entry.bonus_tartun || 0) +
     (entry.bonus_lain || 0) +
+    (entry.bonus_backup || 0) +
     (entry.overtime_pay || 0) +
     (entry.reimbursement_pay || 0) +
     (entry.thr_pay || 0);
