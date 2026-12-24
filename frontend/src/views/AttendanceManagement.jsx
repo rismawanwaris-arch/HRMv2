@@ -1289,7 +1289,6 @@ function RekapBulanan({ branches }) {
       const res = await attendanceApi.getMonthlySummary(params);
       if (res.success) {
         setRows(res.data || []);
-        setBackupSessions(res.backup_sessions || []);
         const init = {};
         for (const r of (res.data || [])) {
           init[r.id] = {
