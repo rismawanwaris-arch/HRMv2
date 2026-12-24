@@ -375,6 +375,12 @@ function InputHarian({ branches }) {
             style={{ ...inputS, width: '100px', padding: '5px 8px' }}
             value={e.check_in_time || ''}
             onChange={ev => set(emp.id, 'check_in_time', ev.target.value)}
+            onKeyDown={ev => {
+              if (ev.key === 'Enter' && !isSaving) {
+                ev.preventDefault();
+                handleSave(emp);
+              }
+            }}
           />
         </td>
         <td>
@@ -401,6 +407,12 @@ function InputHarian({ branches }) {
             style={{ ...inputS, width: '100%' }}
             value={e.notes || ''}
             onChange={ev => set(emp.id, 'notes', ev.target.value)}
+            onKeyDown={ev => {
+              if (ev.key === 'Enter' && !isSaving) {
+                ev.preventDefault();
+                handleSave(emp);
+              }
+            }}
           />
         </td>
         <td style={{ textAlign: 'center' }}>
