@@ -244,7 +244,14 @@ function InputHarian({ branches }) {
         borderLeft: isBelum ? '3px solid rgba(245,158,11,0.4)' : '3px solid rgba(16,185,129,0.3)',
       }}>
         <td>
-          <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{emp.name}</div>
+          <div style={{ fontWeight: 600, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+            <span>{emp.name}</span>
+            {emp.employee_status && emp.employee_status !== 'Active' && (
+              <span style={{ background: 'rgba(239,68,68,0.14)', color: '#ef4444', padding: '1px 6px', borderRadius: '8px', fontSize: '10px', fontWeight: 700 }}>
+                Resign{emp.resign_date ? ` (${emp.resign_date.slice(8, 10)}/${emp.resign_date.slice(5, 7)})` : ''}
+              </span>
+            )}
+          </div>
           <div style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap', marginTop: '2px' }}>
             <span style={{ background: 'rgba(59,130,246,0.12)', color: '#3b82f6', padding: '1px 6px', borderRadius: '10px', fontSize: '10px', fontWeight: 600 }}>{emp.employee_type}</span>
             {isCs && (
@@ -274,11 +281,13 @@ function InputHarian({ branches }) {
                 <option value="Pagi">Pagi ({csSchedules.Pagi?.start || '06:30'}–{csSchedules.Pagi?.end || '12:00'})</option>
                 <option value="Siang">Siang ({csSchedules.Siang?.start || '11:30'}–{csSchedules.Siang?.end || '17:00'})</option>
                 <option value="Sore">Sore ({csSchedules.Sore?.start || '16:30'}–{csSchedules.Sore?.end || '22:00'})</option>
+                <option value="Fullday">Fullday (2 Hari)</option>
               </>
             ) : (
               <>
                 <option value="Pagi">Pagi</option>
                 <option value="Siang">Siang</option>
+                <option value="Fullday">Fullday (2 Hari)</option>
               </>
             )}
           </select>
@@ -659,8 +668,8 @@ function DetailModal({ emp, period, onClose }) {
                     <td style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{formatDate(d.date)}</td>
                     <td>
                       <span style={{
-                        background: d.shift === 'Sore' ? 'rgba(139,92,246,0.14)' : d.shift === 'Siang' ? 'rgba(245,158,11,0.12)' : 'rgba(99,102,241,0.12)',
-                        color: d.shift === 'Sore' ? '#8b5cf6' : d.shift === 'Siang' ? '#f59e0b' : '#6366f1',
+                        background: d.shift === 'Fullday' ? 'rgba(236,72,153,0.14)' : d.shift === 'Sore' ? 'rgba(139,92,246,0.14)' : d.shift === 'Siang' ? 'rgba(245,158,11,0.12)' : 'rgba(99,102,241,0.12)',
+                        color: d.shift === 'Fullday' ? '#ec4899' : d.shift === 'Sore' ? '#8b5cf6' : d.shift === 'Siang' ? '#f59e0b' : '#6366f1',
                         padding: '2px 8px', borderRadius: '8px', fontSize: '11px', fontWeight: 600,
                       }}>{d.shift || '—'}</span>
                     </td>
@@ -891,7 +900,9 @@ function RekapBulanan({ branches }) {
                   <th style={{ textAlign: 'center' }}>Izin</th>
                   <th style={{ textAlign: 'center' }}>Sakit</th>
                   <th style={{ textAlign: 'center' }}>Cuti</th>
+                  <th style={{ textAlign: 'center', color: '#ec4899' }}>Fullday</th>
                   <th style={{ textAlign: 'center' }}>Libur</th>
+                  <th style={{ textAlign: 'center', color: '#10b981' }}>Efektif</th>
                   <th style={{ textAlign: 'right', color: '#f59e0b' }}>Pot. Absen</th>
                   <th style={{ textAlign: 'right', color: '#ef4444' }}>ASBEN</th>
                   <th style={{ textAlign: 'right' }}>Kasbon (Rp)</th>
@@ -908,7 +919,14 @@ function RekapBulanan({ branches }) {
                   return (
                     <tr key={emp.id}>
                       <td>
-                        <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{emp.name}</div>
+                        <div style={{ fontWeight: 600, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                          <span>{emp.name}</span>
+                          {emp.employee_status && emp.employee_status !== 'Active' && (
+                            <span style={{ background: 'rgba(239,68,68,0.14)', color: '#ef4444', padding: '1px 6px', borderRadius: '8px', fontSize: '10px', fontWeight: 700 }}>
+                              Resign{emp.resign_date ? ` (${emp.resign_date.slice(8, 10)}/${emp.resign_date.slice(5, 7)})` : ''}
+                            </span>
+                          )}
+                        </div>
                         <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{emp.position || emp.employee_type}</div>
                       </td>
                       <td style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
@@ -931,7 +949,16 @@ function RekapBulanan({ branches }) {
                       <td style={{ textAlign: 'center', color: '#6366f1' }}>{emp.days_izin || 0}</td>
                       <td style={{ textAlign: 'center', color: '#3b82f6' }}>{emp.days_sakit || 0}</td>
                       <td style={{ textAlign: 'center', color: '#14b8a6' }}>{emp.days_cuti || 0}</td>
-                      <td style={{ textAlign: 'center', color: '#a855f7', fontWeight: emp.days_libur > 0 ? 600 : 400 }}>{emp.days_libur || 0}</td>
+                      <td style={{ textAlign: 'center', color: '#ec4899', fontWeight: emp.days_fullday > 0 ? 700 : 400 }}>{emp.days_fullday || 0}</td>
+                      <td style={{ textAlign: 'center', color: '#a855f7', fontWeight: emp.days_libur > 0 ? 600 : 400 }}>
+                        <div>{emp.days_libur || 0}</div>
+                        {(emp.days_libur || 0) > (emp.days_fullday || 0) && (
+                          <div style={{ fontSize: '9px', color: '#f59e0b', fontWeight: 700 }} title="Libur belum diganti Fullday">
+                            -{(emp.days_libur || 0) - (emp.days_fullday || 0)}
+                          </div>
+                        )}
+                      </td>
+                      <td style={{ textAlign: 'center', color: '#10b981', fontWeight: 700 }}>{emp.effective_days || 0}</td>
                       <td style={{ textAlign: 'right', color: '#f59e0b', fontWeight: 600 }}>
                         {emp.deduction_absent != null ? `Rp ${fmt(emp.deduction_absent)}` : '—'}
                       </td>

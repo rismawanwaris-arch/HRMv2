@@ -71,11 +71,11 @@ function getShiftCutoff(shift, settings = {}, isCs = false) {
     const cs = getCsSchedules(settings);
     if (shift === 'Siang') return cs.Siang.cutoff;
     if (shift === 'Sore') return cs.Sore.cutoff;
-    return cs.Pagi.cutoff;
+    return cs.Pagi.cutoff; // Pagi & Fullday use morning cutoff
   }
   return shift === 'Siang'
     ? (normalizeTimeHHMM(settings.shift_siang_cutoff) || '14:30')
-    : (normalizeTimeHHMM(settings.shift_pagi_cutoff) || '06:30');
+    : (normalizeTimeHHMM(settings.shift_pagi_cutoff) || '06:30'); // Pagi & Fullday
 }
 
 /**

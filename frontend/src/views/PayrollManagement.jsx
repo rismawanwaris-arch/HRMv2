@@ -540,7 +540,14 @@ export default function PayrollManagement() {
                     return (
                       <tr key={e.id}>
                         <td>
-                          <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{e.employee_name}</div>
+                          <div style={{ fontWeight: 600, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                            <span>{e.employee_name}</span>
+                            {e.employee_status && e.employee_status !== 'Active' && (
+                              <span style={{ background: 'rgba(239,68,68,0.14)', color: '#ef4444', padding: '1px 6px', borderRadius: '8px', fontSize: '10px', fontWeight: 700 }}>
+                                Resign{e.resign_date ? ` (${e.resign_date.slice(8, 10)}/${e.resign_date.slice(5, 7)})` : ''}
+                              </span>
+                            )}
+                          </div>
                           <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
                             <span style={{ background: e.employee_type === 'Staff' ? 'rgba(139,92,246,0.15)' : 'rgba(59,130,246,0.15)', color: e.employee_type === 'Staff' ? '#8b5cf6' : '#3b82f6', padding: '1px 6px', borderRadius: '10px', fontSize: '10px', fontWeight: 600 }}>{e.employee_type}</span>
                             {' '}{e.position || ''}

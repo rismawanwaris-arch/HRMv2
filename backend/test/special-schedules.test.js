@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 
 describe('Sunday & Special Date Custom Work Schedules', () => {
   let api;
+  let branchId;
   let csEmpId;
   let regEmpId;
 
@@ -13,7 +14,7 @@ describe('Sunday & Special Date Custom Work Schedules', () => {
     api = authed(token);
 
     const b = await api.post('/api/branches').send({ code: 'SPC-01', name: 'Outlet Spesial', city: 'Bandung' });
-    const branchId = b.body.data.id;
+    branchId = b.body.data.id;
 
     const eReg = await api.post('/api/staff').send({
       name: 'Andi Reguler',
@@ -155,5 +156,77 @@ describe('Sunday & Special Date Custom Work Schedules', () => {
     assert.equal(empRow.days_libur, 1);
     assert.equal(empRow.days_tidak_hadir, 0);
     assert.equal(empRow.deduction_absent, 0);
+  });
+
+  it('Fullday shift counts as 2 effective days and mid-period Resign employees get prorated daily salary without allowance/bonus', async () => {
+    // Create a dedicated employee with salary 2,900,000 and allowance 300,000
+    // Period 2026-03 runs 2026-02-28 .. 2026-03-28 (29 days total)
+    const createRes = await api.post('/api/staff').send({
+      name: 'Budi Resign Prorata',
+      branch_id: branchId,
+      position: 'Frontliner',
+      employee_type: 'Frontliner',
+      salary: 2900000,
+      allowance: 300000,
+    });
+    assert.equal(createRes.status, 200);
+    const empId = createRes.body.employeeId;
+
+    // 10 normal Hadir days + 2 Fullday days (= 4 effective days) + 1 Libur day (= 0) + 1 Cuti day (= 1) => total 15 effective days
+    for (let d = 1; d <= 10; d++) {
+      const dateStr = `2026-03-${String(d).padStart(2, '0')}`;
+      const r = await api.put(`/api/attendance/daily/${empId}/${dateStr}`).send({
+        shift: 'Pagi',
+        check_in_time: '06:20',
+      });
+      assert.equal(r.status, 200);
+    }
+    for (const d of [11, 12]) {
+      const dateStr = `2026-03-${String(d).padStart(2, '0')}`;
+      const r = await api.put(`/api/attendance/daily/${empId}/${dateStr}`).send({
+        shift: 'Fullday',
+        check_in_time: '06:25',
+      });
+      assert.equal(r.status, 200);
+      assert.equal(r.body.data.status, 'Hadir');
+    }
+    await api.put(`/api/attendance/daily/${empId}/2026-03-13`).send({ shift: 'Pagi', check_in_time: '', status: 'Libur' });
+    await api.put(`/api/attendance/daily/${empId}/2026-03-14`).send({ shift: 'Pagi', check_in_time: '', status: 'Cuti' });
+
+    // Mark employee as Resign on 2026-03-15 (mid-period of 2026-03)
+    const resignRes = await api.put(`/api/staff/${empId}/status`).send({
+      status: 'Resign',
+      resign_date: '2026-03-15',
+      resign_reason: 'Mengundurkan Diri',
+    });
+    assert.equal(resignRes.status, 200);
+
+    // Check daily attendance after resign date excludes resigned employee, while on/before resign date includes them
+    const dailyAfter = await api.get('/api/attendance/daily?date=2026-03-16');
+    assert.ok(!dailyAfter.body.data.some((r) => r.id === empId));
+    const dailyBefore = await api.get('/api/attendance/daily?date=2026-03-15');
+    assert.ok(dailyBefore.body.data.some((r) => r.id === empId));
+
+    // Check monthly summary includes resigned employee with days_fullday=2, days_libur=1, effective_days=15
+    const monthly = await api.get('/api/attendance/monthly?period=2026-03');
+    const mRow = monthly.body.data.find((r) => r.id === empId);
+    assert.ok(mRow);
+    assert.equal(mRow.days_fullday, 2);
+    assert.equal(mRow.days_libur, 1);
+    assert.equal(mRow.effective_days, 15);
+    assert.equal(mRow.employee_status, 'Resign');
+
+    // Generate payroll for 2026-03: 2,900,000 / 29 * 15 = 1,500,000; allowance = 0; deduction_absent = 0
+    const genRes = await api.post('/api/payroll/periods/2026-03/generate').send({});
+    assert.equal(genRes.status, 200);
+
+    const entriesRes = await api.get('/api/payroll/periods/2026-03/entries');
+    const pRow = entriesRes.body.data.find((r) => r.employee_id === empId);
+    assert.ok(pRow);
+    assert.equal(pRow.salary, 1500000);
+    assert.equal(pRow.allowance, 0);
+    assert.equal(pRow.deduction_absent, 0);
+    assert.equal(pRow.take_home_pay, 1500000);
+    assert.equal(pRow.employee_status, 'Resign');
   });
 });

@@ -1,5 +1,5 @@
 const { query } = require('../db');
-const { calcTHP, calcBPJS, calcPPh21TER, getPeriodDateRange, getPeriodLabel } = require('../utils/payrollCalc');
+const { calcTHP, calcBPJS, calcPPh21TER, getPeriodDateRange, getPeriodTotalDays, calcResignProratedSalary, getPeriodLabel } = require('../utils/payrollCalc');
 const { decryptRow } = require('../utils/fieldCrypto');
 
 function todayLocalStr() {
@@ -66,11 +66,16 @@ exports.generateEntries = async (req, res) => {
     const startDay = parseInt(settings.payroll_period_start_day, 10) || 29;
     const endDay = parseInt(settings.payroll_period_end_day, 10) || 28;
     const { startDate, endDate } = getPeriodDateRange(period, startDay, endDay);
+    const totalPeriodDays = getPeriodTotalDays(period, startDay, endDay);
     const bpjsGlobal = settings.bpjs_payroll_enabled === '1';
     const pph21Global = settings.pph21_payroll_enabled === '1';
 
     const employees = await query.all(
-      "SELECT id, branch_id, employee_type, salary, allowance, ptkp_status, bpjs_active, enable_bpjs, enable_pph21 FROM employees WHERE status = 'Active'"
+      `SELECT id, branch_id, employee_type, status, resign_date, salary, allowance, ptkp_status, bpjs_active, enable_bpjs, enable_pph21
+       FROM employees
+       WHERE status = 'Active'
+          OR (status IN ('Resign', 'Terminated') AND resign_date IS NOT NULL AND resign_date >= ?)`,
+      [startDate]
     );
 
     let created = 0, updated = 0;
@@ -82,8 +87,37 @@ exports.generateEntries = async (req, res) => {
           [emp.id, period]
         );
 
+        const isMidPeriodResign =
+          emp.status !== 'Active' &&
+          emp.resign_date &&
+          emp.resign_date >= startDate &&
+          emp.resign_date <= endDate;
+
+        let effectiveSalary = emp.salary || 0;
+        let effectiveAllowance = emp.allowance || 0;
+        let effectiveDeductionAbsent = att ? att.deduction_absent : 0;
+
+        if (isMidPeriodResign) {
+          const effAgg = await query.get(
+            `SELECT
+               COUNT(CASE WHEN status IN ('Hadir', 'Telat') AND COALESCE(shift, '') != 'Fullday' THEN 1 END) AS normal_days,
+               COUNT(CASE WHEN shift = 'Fullday' AND status IN ('Hadir', 'Telat') THEN 1 END) AS fullday_days,
+               COUNT(CASE WHEN status = 'Cuti' THEN 1 END) AS cuti_days
+             FROM daily_attendance
+             WHERE employee_id = ? AND date BETWEEN ? AND ?`,
+            [emp.id, startDate, endDate]
+          );
+          const effectiveDays =
+            (effAgg?.normal_days || 0) +
+            2 * (effAgg?.fullday_days || 0) +
+            (effAgg?.cuti_days || 0);
+          effectiveSalary = calcResignProratedSalary(emp.salary, effectiveDays, totalPeriodDays);
+          effectiveAllowance = 0; // Karyawan resign di tengah periode tidak mendapat tunjangan
+          effectiveDeductionAbsent = 0; // Sudah dihitung harian sehingga tidak dipotong dua kali
+        }
+
         const deduction_kasbon = att ? att.cash_advance : 0;
-        const deduction_absent = att ? att.deduction_absent : 0;
+        const deduction_absent = effectiveDeductionAbsent;
         const deduction_late = att ? att.deduction_late : 0;
         const deduction_fake_money = att ? att.fake_money : 0;
 
@@ -119,12 +153,12 @@ exports.generateEntries = async (req, res) => {
           [pp.id, emp.id]
         );
 
-        const bonus_penjualan = existing ? (existing.bonus_penjualan || 0) : 0;
-        const bonus_tartun = existing ? (existing.bonus_tartun || 0) : 0;
-        const bonus_lain = existing ? (existing.bonus_lain || 0) : 0;
-        const thr_pay = existing ? (existing.thr_pay || 0) : 0;
+        const bonus_penjualan = isMidPeriodResign ? 0 : (existing ? (existing.bonus_penjualan || 0) : 0);
+        const bonus_tartun = isMidPeriodResign ? 0 : (existing ? (existing.bonus_tartun || 0) : 0);
+        const bonus_lain = isMidPeriodResign ? 0 : (existing ? (existing.bonus_lain || 0) : 0);
+        const thr_pay = isMidPeriodResign ? 0 : (existing ? (existing.thr_pay || 0) : 0);
 
-        const baseWage = (emp.salary || 0) + (emp.allowance || 0);
+        const baseWage = effectiveSalary + effectiveAllowance;
         const useBpjs = bpjsGlobal && (emp.enable_bpjs === 1 || emp.bpjs_active === 'Aktif');
         const bpjs = useBpjs
           ? calcBPJS(baseWage, settings)
@@ -147,8 +181,8 @@ exports.generateEntries = async (req, res) => {
         }
 
         const calcPayload = {
-          salary: emp.salary,
-          allowance: emp.allowance,
+          salary: effectiveSalary,
+          allowance: effectiveAllowance,
           bonus_penjualan,
           bonus_tartun,
           bonus_lain,
@@ -170,13 +204,15 @@ exports.generateEntries = async (req, res) => {
           await query.run(
             `UPDATE payroll_entries SET
               branch_id=?, salary=?, allowance=?, employee_type=?,
+              bonus_penjualan=?, bonus_tartun=?, bonus_lain=?,
               overtime_pay=?, reimbursement_pay=?, thr_pay=?,
               deduction_kasbon=?, deduction_loan=?, deduction_absent=?, deduction_late=?, deduction_fake_money=?,
               bpjs_kes_emp=?, bpjs_tk_emp=?, bpjs_kes_company=?, bpjs_tk_company=?, pph21_deduction=?,
               take_home_pay=?, updated_at=CURRENT_TIMESTAMP
              WHERE id=?`,
             [
-              emp.branch_id, emp.salary, emp.allowance, emp.employee_type,
+              emp.branch_id, effectiveSalary, effectiveAllowance, emp.employee_type,
+              bonus_penjualan, bonus_tartun, bonus_lain,
               overtime_pay, reimbursement_pay, thr_pay,
               deduction_kasbon, deduction_loan, deduction_absent, deduction_late, deduction_fake_money,
               bpjs.bpjs_kes_emp, bpjs.bpjs_tk_emp, bpjs.bpjs_kes_company, bpjs.bpjs_tk_company, pph21_deduction,
@@ -194,7 +230,7 @@ exports.generateEntries = async (req, res) => {
              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
             [
               pp.id, period, emp.id, emp.branch_id, emp.employee_type,
-              emp.salary, emp.allowance, overtime_pay, reimbursement_pay, thr_pay,
+              effectiveSalary, effectiveAllowance, overtime_pay, reimbursement_pay, thr_pay,
               deduction_kasbon, deduction_loan, deduction_absent, deduction_late, deduction_fake_money,
               bpjs.bpjs_kes_emp, bpjs.bpjs_tk_emp, bpjs.bpjs_kes_company, bpjs.bpjs_tk_company, pph21_deduction, thp,
             ]
@@ -229,7 +265,7 @@ exports.getEntries = async (req, res) => {
 
     let sql = `
       SELECT pe.*,
-        e.name AS employee_name, e.position, e.phone,
+        e.name AS employee_name, e.position, e.phone, e.status AS employee_status, e.resign_date,
         b.name AS branch_name, b.code AS branch_code
       FROM payroll_entries pe
       JOIN employees e ON pe.employee_id = e.id

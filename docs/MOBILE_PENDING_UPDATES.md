@@ -20,6 +20,11 @@ Dokumen ini menjadi catatan tunggal setiap perubahan fitur/API di Website & Back
     5. Tambahkan *sliding refresh* ke `POST /mobile/session/refresh` saat sisa token `< 30 menit`.
   - **Panduan Lengkap:** [`docs/FLUTTER_SESSION_MANAGEMENT_GUIDE.md`](./FLUTTER_SESSION_MANAGEMENT_GUIDE.md)
 
+- [ ] **`[OPSIONAL]` Shift `Fullday` (Bobot 2 Hari) & Karyawan Resign di Absensi/Payroll** *(2026-12-23)*
+  - **Ringkasan:** `PUT /api/attendance/daily/:employeeId/:date` dan `POST /api/mobile/attendance/checkin` kini menerima shift `Fullday` (cutoff pagi, bobot 2 hari kerja di rekap bulanan). `GET /api/attendance/monthly` mengembalikan `days_fullday`, `effective_days`, `employee_status`, dan `resign_date`. Generate Payroll otomatis menghitung gaji prorata harian (`salary / hari_periode × effective_days`) tanpa tunjangan/bonus untuk karyawan yang resign di tengah periode. 100% *backward compatible* dengan APK lama.
+  - **Yang perlu dilakukan di Flutter (opsional):**
+    1. Tambahkan opsi shift `Fullday` pada dropdown shift di layar Check-in Absensi Flutter bila karyawan toko/CS melakukan absen Fullday dari HP.
+
 - [ ] **`[OPSIONAL]` Status Absensi "Libur"** *(2026-12-23)*
   - **Ringkasan:** `PUT /api/attendance/daily/:employeeId/:date` kini mendukung status `Libur` (tanpa potongan absen/telat) dan `GET /api/attendance/monthly` mengembalikan `days_libur`. 100% *backward compatible* dengan APK lama.
   - **Yang perlu dilakukan di Flutter (opsional):**

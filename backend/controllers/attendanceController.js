@@ -22,16 +22,16 @@ exports.getByDate = async (req, res) => {
     }
 
     let sql = `
-      SELECT e.id, e.name, e.position, e.employee_type,
+      SELECT e.id, e.name, e.position, e.employee_type, e.status AS employee_status, e.resign_date,
              e.branch_id, b.name AS branch_name, b.city AS branch_city,
              d.id AS record_id, d.shift, d.check_in_time, d.status, d.is_late, d.notes,
              d.checkin_lat, d.checkin_lng, d.checkin_distance_m, d.checkin_photo
       FROM employees e
       LEFT JOIN branches b ON e.branch_id = b.id
       LEFT JOIN daily_attendance d ON d.employee_id = e.id AND d.date = ?
-      WHERE e.status = 'Active'
+      WHERE (e.status = 'Active' OR (e.status IN ('Resign', 'Terminated') AND e.resign_date IS NOT NULL AND e.resign_date >= ?))
     `;
-    const params = [date];
+    const params = [date, date];
     if (branch_id) { sql += ' AND e.branch_id = ?'; params.push(branch_id); }
     if (city && String(city).trim() !== '') {
       sql += " AND LOWER(TRIM(COALESCE(b.city, ''))) LIKE LOWER(?)";
@@ -96,8 +96,8 @@ exports.upsertDaily = async (req, res) => {
       `SELECT e.id, e.position, e.employee_type, b.name AS branch_name
        FROM employees e
        LEFT JOIN branches b ON e.branch_id = b.id
-       WHERE e.id = ? AND e.status = ?`,
-      [employeeId, 'Active']
+       WHERE e.id = ? AND (e.status = 'Active' OR (e.status IN ('Resign', 'Terminated') AND e.resign_date IS NOT NULL AND e.resign_date >= ?))`,
+      [employeeId, date]
     );
     if (!emp) return res.status(404).json({ success: false, message: 'Karyawan tidak ditemukan atau tidak aktif.' });
     const isCs = isCsEmployee(emp);
@@ -192,7 +192,8 @@ exports.getMonthlySummary = async (req, res) => {
     const { startDate, endDate } = getPeriodDateRange(period, startDay, endDay);
 
     let sql = `
-      SELECT e.id, e.name, e.position, e.employee_type, e.branch_id, b.name AS branch_name, b.city AS branch_city,
+      SELECT e.id, e.name, e.position, e.employee_type, e.status AS employee_status, e.resign_date,
+             e.branch_id, b.name AS branch_name, b.city AS branch_city,
              COUNT(d.id) AS total_recorded,
              COUNT(CASE WHEN d.status = 'Hadir' THEN 1 END) AS days_hadir,
              COUNT(CASE WHEN d.status = 'Telat' THEN 1 END) AS days_telat,
@@ -201,6 +202,12 @@ exports.getMonthlySummary = async (req, res) => {
              COUNT(CASE WHEN d.status = 'Sakit' THEN 1 END) AS days_sakit,
              COUNT(CASE WHEN d.status = 'Cuti' THEN 1 END) AS days_cuti,
              COUNT(CASE WHEN d.status = 'Libur' THEN 1 END) AS days_libur,
+             COUNT(CASE WHEN d.shift = 'Fullday' AND d.status IN ('Hadir', 'Telat') THEN 1 END) AS days_fullday,
+             (
+               COUNT(CASE WHEN d.status IN ('Hadir', 'Telat') AND COALESCE(d.shift, '') != 'Fullday' THEN 1 END)
+               + (2 * COUNT(CASE WHEN d.shift = 'Fullday' AND d.status IN ('Hadir', 'Telat') THEN 1 END))
+               + COUNT(CASE WHEN d.status = 'Cuti' THEN 1 END)
+             ) AS effective_days,
              COUNT(CASE WHEN d.is_late = 1 THEN 1 END) AS late_count,
              a.id AS record_id, a.days_absent, a.late_count AS rec_late_count,
              a.cash_advance, a.fake_money,
@@ -209,9 +216,9 @@ exports.getMonthlySummary = async (req, res) => {
       LEFT JOIN branches b ON e.branch_id = b.id
       LEFT JOIN daily_attendance d ON d.employee_id = e.id AND d.date BETWEEN ? AND ?
       LEFT JOIN attendance_records a ON a.employee_id = e.id AND a.period = ?
-      WHERE e.status = 'Active'
+      WHERE (e.status = 'Active' OR (e.status IN ('Resign', 'Terminated') AND e.resign_date IS NOT NULL AND e.resign_date >= ?))
     `;
-    const params = [startDate, endDate, period];
+    const params = [startDate, endDate, period, startDate];
     if (branch_id) { sql += ' AND e.branch_id = ?'; params.push(branch_id); }
     if (city && String(city).trim() !== '') {
       sql += " AND LOWER(TRIM(COALESCE(b.city, ''))) LIKE LOWER(?)";

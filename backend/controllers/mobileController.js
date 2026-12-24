@@ -944,8 +944,8 @@ exports.checkInAttendance = async (req, res) => {
     const isCs = isCsEmployee(emp);
     const rawShift = String(req.body.shift || 'Pagi').trim();
     const shift = isCs
-      ? (['Pagi', 'Siang', 'Sore'].includes(rawShift) ? rawShift : 'Pagi')
-      : (rawShift === 'Siang' ? 'Siang' : 'Pagi');
+      ? (['Pagi', 'Siang', 'Sore', 'Fullday'].includes(rawShift) ? rawShift : 'Pagi')
+      : (['Pagi', 'Siang', 'Fullday'].includes(rawShift) ? rawShift : 'Pagi');
     const notes = sanitizeText(req.body.notes, 300);
     const photoFilename = req.file ? req.file.filename : null;
 

@@ -319,6 +319,24 @@ function getPeriodLabel(period, startDay = 29, endDay = 28) {
   return `${r.clampedStartDay} ${MONTHS[r.startMonth - 1]} ${r.startYear} – ${r.clampedEndDay} ${MONTHS[r.endMonth - 1]} ${r.endYear}`;
 }
 
+function getPeriodTotalDays(period, startDay = 29, endDay = 28) {
+  const { startDate, endDate } = getPeriodDateRange(period, startDay, endDay);
+  const [sy, sm, sd] = startDate.split('-').map(Number);
+  const [ey, em, ed] = endDate.split('-').map(Number);
+  const startUtc = Date.UTC(sy, sm - 1, sd);
+  const endUtc = Date.UTC(ey, em - 1, ed);
+  return Math.max(1, Math.round((endUtc - startUtc) / 86400000) + 1);
+}
+
+/**
+ * Calculate prorated salary for an employee who resigned mid-period:
+ * Math.round((salary / totalPeriodDays) * effectiveDays)
+ */
+function calcResignProratedSalary(salary, effectiveDays, totalPeriodDays) {
+  if (!salary || !effectiveDays || !totalPeriodDays || effectiveDays <= 0) return 0;
+  return Math.round((salary / totalPeriodDays) * effectiveDays);
+}
+
 module.exports = {
   calcDeductionAbsent,
   calcDeductionLate,
@@ -331,5 +349,7 @@ module.exports = {
   haversineMeters,
   getPeriodLabel,
   getPeriodDateRange,
+  getPeriodTotalDays,
+  calcResignProratedSalary,
   getPeriodForDate,
 };
