@@ -741,6 +741,24 @@ async function initDb() {
       await query.run('CREATE INDEX IF NOT EXISTS idx_daily_att_date ON daily_attendance(date)').catch(() => {});
       await query.run('CREATE INDEX IF NOT EXISTS idx_daily_att_emp ON daily_attendance(employee_id)').catch(() => {});
 
+      await query.run(`
+        CREATE TABLE IF NOT EXISTS employee_documents (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+          category TEXT NOT NULL DEFAULT 'Lainnya',
+          original_name TEXT NOT NULL,
+          stored_filename TEXT NOT NULL,
+          folder_name TEXT NOT NULL,
+          relative_path TEXT NOT NULL,
+          mime_type TEXT NOT NULL,
+          file_size INTEGER NOT NULL DEFAULT 0,
+          notes TEXT,
+          uploaded_by TEXT,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
+      await query.run('CREATE INDEX IF NOT EXISTS idx_emp_docs_emp ON employee_documents(employee_id)').catch(() => {});
+
       // Attendance Records (agregat bulanan — otomatis di-sync dari daily_attendance, digunakan payroll)
       await query.run(`
         CREATE TABLE IF NOT EXISTS attendance_records (

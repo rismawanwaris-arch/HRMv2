@@ -10,6 +10,11 @@ Dokumen ini menjadi catatan tunggal setiap perubahan fitur/API di Website & Back
 
 ## Antrean Update Saat Ini
 
+- [ ] **`[OPSIONAL]` Berkas & Dokumen Pendukung Karyawan (Terproteksi)** *(2026-12-24)*
+  - **Ringkasan:** Website & Backend kini mendukung upload dan preview berkas pendukung karyawan (KTP, KK, Ijazah, Pas Foto, SIM, SKCK, NPWP, BPJS, Kontrak Kerja) per folder terisolasi `{id}_{nama}` di penyimpanan privat (`GET/POST /api/staff/:id/documents`, `GET /api/staff/:id/documents/:docId/file`, `DELETE /api/staff/:id/documents/:docId`). Tidak berdampak ke kontrak API mobile yang ada.
+  - **Yang perlu dilakukan di Flutter (opsional):**
+    1. Jika suatu saat ingin HR/Admin dapat melihat atau mengunggah berkas pendukung karyawan dari HP, integrasikan endpoint `/api/staff/:id/documents` dengan header `Authorization: Bearer <token>`.
+
 - [ ] **`[WAJIB]` Manajemen Sesi Mobile, Idle Timeout, App Lock & Auto-Wipe Cache** *(2026-11-27)*
   - **Ringkasan:** Backend kini menerapkan `session_policy` dinamis dari Website, server-side idle timeout (`401 SESSION_IDLE_TIMEOUT`), `POST /api/mobile/session/refresh`, pelacakan perangkat (`mobile_sessions`), dan pencabutan sesi jarak jauh.
   - **Yang perlu dilakukan di Flutter:**

@@ -364,7 +364,100 @@ export default function EmployeeManagement() {
     { id: 'pribadi', label: 'Data Pribadi' },
     { id: 'pendidikan', label: 'Pendidikan' },
     { id: 'keuangan', label: 'Keuangan & Admin' },
+    ...(editingId ? [{ id: 'berkas', label: 'Berkas & Dokumen' }] : []),
   ];
+
+  // Employee Documents (Berkas & Dokumen) state
+  const [empDocs, setEmpDocs] = useState([]);
+  const [docLoading, setDocLoading] = useState(false);
+  const [docUploading, setDocUploading] = useState(false);
+  const [docError, setDocError] = useState('');
+  const [docCategory, setDocCategory] = useState('KTP');
+  const [docNotes, setDocNotes] = useState('');
+  const [docFile, setDocFile] = useState(null);
+  const [previewDoc, setPreviewDoc] = useState(null);
+
+  const fetchEmployeeDocs = async (empId) => {
+    if (!empId) return;
+    setDocLoading(true);
+    setDocError('');
+    try {
+      const res = await staffApi.getDocuments(empId);
+      if (res.success) setEmpDocs(res.data || []);
+      else setDocError(res.message || 'Gagal memuat berkas.');
+    } catch (err) {
+      setDocError(err.message || 'Gagal memuat berkas.');
+    } finally {
+      setDocLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (showFormModal && editingId && activeTab === 'berkas') {
+      fetchEmployeeDocs(editingId);
+    }
+  }, [showFormModal, editingId, activeTab]);
+
+  const handleUploadDoc = async () => {
+    if (!editingId) return;
+    if (!docFile) {
+      setDocError('Pilih file foto (JPG/PNG/WEBP) atau PDF terlebih dahulu.');
+      return;
+    }
+    setDocUploading(true);
+    setDocError('');
+    try {
+      const fd = new FormData();
+      fd.append('category', docCategory);
+      if (docNotes.trim()) fd.append('notes', docNotes.trim());
+      fd.append('file', docFile);
+      const res = await staffApi.uploadDocument(editingId, fd);
+      if (res.success) {
+        setDocFile(null);
+        setDocNotes('');
+        const inpEl = document.getElementById('emp-doc-file-input');
+        if (inpEl) inpEl.value = '';
+        fetchEmployeeDocs(editingId);
+      } else {
+        setDocError(res.message || 'Gagal mengunggah berkas.');
+      }
+    } catch (err) {
+      setDocError(err.message || 'Gagal mengunggah berkas.');
+    } finally {
+      setDocUploading(false);
+    }
+  };
+
+  const handleViewDoc = async (doc, download = false) => {
+    try {
+      const blob = await staffApi.fetchDocumentBlob(editingId, doc.id, download);
+      const blobUrl = URL.createObjectURL(blob);
+      if (download) {
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = doc.stored_filename || doc.original_name || 'berkas';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
+      } else {
+        setPreviewDoc({ ...doc, blobUrl });
+      }
+    } catch (err) {
+      setDocError(err.message || 'Gagal membuka berkas.');
+    }
+  };
+
+  const handleDeleteDoc = async (doc) => {
+    if (!window.confirm(`Hapus berkas "${doc.category} - ${doc.original_name}"?`)) return;
+    try {
+      const res = await staffApi.deleteDocument(editingId, doc.id);
+      if (res.success) fetchEmployeeDocs(editingId);
+      else setDocError(res.message || 'Gagal menghapus berkas.');
+    } catch (err) {
+      setDocError(err.message || 'Gagal menghapus berkas.');
+    }
+  };
 
   const handleImportExcel = async (e) => {
     const file = e.target.files[0];
@@ -950,6 +1043,113 @@ export default function EmployeeManagement() {
                     </div>
                   </>
                 )}
+
+                {/* Tab: Berkas & Dokumen */}
+                {activeTab === 'berkas' && editingId && (
+                  <>
+                    <SectionTitle title="Berkas Pendukung Karyawan (Terproteksi)" color="#10b981" />
+                    <div style={{ padding: '12px 14px', borderRadius: '12px', background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.25)', fontSize: '12px', color: 'var(--text-secondary)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                      <span>
+                        🔒 Disimpan di folder privat terisolasi khusus karyawan ini. Hanya dapat diakses oleh user berwenang yang login.
+                      </span>
+                      {empDocs.length > 0 && empDocs[0].folder_name && (
+                        <span style={{ fontFamily: 'monospace', fontSize: '11px', fontWeight: 700, color: '#10b981', background: 'rgba(16,185,129,0.14)', padding: '2px 8px', borderRadius: '6px' }}>
+                          📁 {empDocs[0].folder_name}
+                        </span>
+                      )}
+                    </div>
+
+                    <div style={{ padding: '14px', borderRadius: '12px', background: 'var(--bg-input)', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                      <div className="responsive-grid-2">
+                        <FormField label="Jenis Berkas">
+                          <select style={inputStyle} value={docCategory} onChange={e => setDocCategory(e.target.value)}>
+                            {['KTP', 'KK', 'Ijazah', 'Pas Foto', 'SIM', 'SKCK', 'NPWP', 'BPJS', 'Kontrak Kerja', 'Lainnya'].map(c => (
+                              <option key={c} value={c}>{c}</option>
+                            ))}
+                          </select>
+                        </FormField>
+                        <FormField label="Catatan (Opsional)">
+                          <input style={inputStyle} placeholder="Contoh: KTP terbaru 2026" value={docNotes} onChange={e => setDocNotes(e.target.value)} />
+                        </FormField>
+                      </div>
+                      <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+                        <input
+                          id="emp-doc-file-input"
+                          type="file"
+                          accept=".jpg,.jpeg,.png,.webp,.pdf"
+                          onChange={e => setDocFile(e.target.files?.[0] || null)}
+                          style={{ flex: 1, fontSize: '12.5px', color: 'var(--text-primary)' }}
+                        />
+                        <button
+                          type="button"
+                          disabled={docUploading}
+                          onClick={handleUploadDoc}
+                          style={{
+                            padding: '9px 16px', borderRadius: '10px', border: 'none',
+                            background: docUploading ? 'rgba(16,185,129,0.4)' : 'linear-gradient(135deg, #10b981, #059669)',
+                            color: '#fff', fontWeight: 700, fontSize: '12.5px', cursor: docUploading ? 'not-allowed' : 'pointer', fontFamily: 'inherit',
+                          }}
+                        >
+                          {docUploading ? 'Mengunggah...' : '+ Upload Berkas'}
+                        </button>
+                      </div>
+                      <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                        Format diizinkan: JPG, PNG, WEBP, atau PDF (maksimal 5 MB per file, divalidasi magic-bytes).
+                      </div>
+                    </div>
+
+                    {docError && (
+                      <div style={{ padding: '10px 12px', borderRadius: '8px', background: 'var(--color-danger-bg)', color: 'var(--color-danger)', fontSize: '12.5px', border: '1px solid rgba(239,68,68,0.3)' }}>
+                        ⚠ {docError}
+                      </div>
+                    )}
+
+                    {docLoading ? (
+                      <div style={{ textAlign: 'center', padding: '24px', color: 'var(--text-muted)', fontSize: '13px' }}>Memuat berkas...</div>
+                    ) : empDocs.length === 0 ? (
+                      <div style={{ textAlign: 'center', padding: '24px', color: 'var(--text-muted)', fontSize: '13px', border: '1px dashed var(--border-color)', borderRadius: '12px' }}>
+                        Belum ada berkas pendukung yang diunggah untuk karyawan ini.
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        {empDocs.map(d => (
+                          <div key={d.id} style={{
+                            display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap',
+                            padding: '10px 14px', borderRadius: '10px', background: 'var(--bg-card)', border: '1px solid var(--border-color)',
+                          }}>
+                            <div style={{ minWidth: '180px', flex: 1 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                <span style={{ background: 'rgba(139,92,246,0.14)', color: 'var(--color-primary)', padding: '2px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 700 }}>
+                                  {d.category}
+                                </span>
+                                <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                                  {d.original_name}
+                                </span>
+                              </div>
+                              <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>
+                                {(d.file_size / 1024).toFixed(1)} KB
+                                {d.uploaded_by ? ` · Oleh ${d.uploaded_by}` : ''}
+                                {d.created_at ? ` · ${String(d.created_at).slice(0, 10)}` : ''}
+                                {d.notes ? ` · ${d.notes}` : ''}
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', gap: '6px' }}>
+                              <button type="button" onClick={() => handleViewDoc(d, false)} style={{ padding: '5px 10px', borderRadius: '7px', border: '1px solid rgba(59,130,246,0.3)', background: 'rgba(59,130,246,0.12)', color: '#3b82f6', fontSize: '11.5px', fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
+                                Lihat
+                              </button>
+                              <button type="button" onClick={() => handleViewDoc(d, true)} style={{ padding: '5px 10px', borderRadius: '7px', border: '1px solid rgba(16,185,129,0.3)', background: 'rgba(16,185,129,0.12)', color: '#10b981', fontSize: '11.5px', fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
+                                Unduh
+                              </button>
+                              <button type="button" onClick={() => handleDeleteDoc(d)} style={{ padding: '5px 10px', borderRadius: '7px', border: '1px solid rgba(239,68,68,0.3)', background: 'rgba(239,68,68,0.12)', color: '#ef4444', fontSize: '11.5px', fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
+                                Hapus
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
 
               {formError && (
@@ -969,6 +1169,38 @@ export default function EmployeeManagement() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Preview Document Modal */}
+      {previewDoc && createPortal(
+        <div
+          onClick={() => { URL.revokeObjectURL(previewDoc.blobUrl); setPreviewDoc(null); }}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 3500, padding: '20px', backdropFilter: 'blur(6px)' }}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            style={{ width: '100%', maxWidth: '820px', maxHeight: '90vh', background: 'var(--bg-surface-opaque)', borderRadius: '18px', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
+          >
+            <div style={{ padding: '14px 20px', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ fontWeight: 700, fontSize: '14px', color: 'var(--text-primary)' }}>
+                {previewDoc.category} — {previewDoc.original_name}
+              </div>
+              <button
+                type="button"
+                onClick={() => { URL.revokeObjectURL(previewDoc.blobUrl); setPreviewDoc(null); }}
+                style={{ background: 'var(--bg-hover)', border: 'none', borderRadius: '8px', width: '32px', height: '32px', color: 'var(--text-primary)', cursor: 'pointer', fontSize: '18px' }}
+              >×</button>
+            </div>
+            <div style={{ padding: '16px', overflow: 'auto', display: 'flex', justifyContent: 'center', alignItems: 'center', flex: 1, minHeight: '300px' }}>
+              {previewDoc.mime_type === 'application/pdf' ? (
+                <iframe src={previewDoc.blobUrl} title={previewDoc.original_name} style={{ width: '100%', height: '72vh', border: 'none', borderRadius: '8px' }} />
+              ) : (
+                <img src={previewDoc.blobUrl} alt={previewDoc.original_name} style={{ maxWidth: '100%', maxHeight: '72vh', objectFit: 'contain', borderRadius: '8px' }} />
+              )}
+            </div>
           </div>
         </div>,
         document.body
@@ -1067,6 +1299,38 @@ export default function EmployeeManagement() {
         document.body
       )}
 
+      {/* Preview Document Modal */}
+      {previewDoc && createPortal(
+        <div
+          onClick={() => { URL.revokeObjectURL(previewDoc.blobUrl); setPreviewDoc(null); }}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 3500, padding: '20px', backdropFilter: 'blur(6px)' }}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            style={{ width: '100%', maxWidth: '820px', maxHeight: '90vh', background: 'var(--bg-surface-opaque)', borderRadius: '18px', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
+          >
+            <div style={{ padding: '14px 20px', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ fontWeight: 700, fontSize: '14px', color: 'var(--text-primary)' }}>
+                {previewDoc.category} — {previewDoc.original_name}
+              </div>
+              <button
+                type="button"
+                onClick={() => { URL.revokeObjectURL(previewDoc.blobUrl); setPreviewDoc(null); }}
+                style={{ background: 'var(--bg-hover)', border: 'none', borderRadius: '8px', width: '32px', height: '32px', color: 'var(--text-primary)', cursor: 'pointer', fontSize: '18px' }}
+              >×</button>
+            </div>
+            <div style={{ padding: '16px', overflow: 'auto', display: 'flex', justifyContent: 'center', alignItems: 'center', flex: 1, minHeight: '300px' }}>
+              {previewDoc.mime_type === 'application/pdf' ? (
+                <iframe src={previewDoc.blobUrl} title={previewDoc.original_name} style={{ width: '100%', height: '72vh', border: 'none', borderRadius: '8px' }} />
+              ) : (
+                <img src={previewDoc.blobUrl} alt={previewDoc.original_name} style={{ maxWidth: '100%', maxHeight: '72vh', objectFit: 'contain', borderRadius: '8px' }} />
+              )}
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
       {/* Promote Modal */}
       {showPromoteModal && createPortal(
         <div
@@ -1129,6 +1393,38 @@ export default function EmployeeManagement() {
         document.body
       )}
 
+      {/* Preview Document Modal */}
+      {previewDoc && createPortal(
+        <div
+          onClick={() => { URL.revokeObjectURL(previewDoc.blobUrl); setPreviewDoc(null); }}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 3500, padding: '20px', backdropFilter: 'blur(6px)' }}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            style={{ width: '100%', maxWidth: '820px', maxHeight: '90vh', background: 'var(--bg-surface-opaque)', borderRadius: '18px', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
+          >
+            <div style={{ padding: '14px 20px', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ fontWeight: 700, fontSize: '14px', color: 'var(--text-primary)' }}>
+                {previewDoc.category} — {previewDoc.original_name}
+              </div>
+              <button
+                type="button"
+                onClick={() => { URL.revokeObjectURL(previewDoc.blobUrl); setPreviewDoc(null); }}
+                style={{ background: 'var(--bg-hover)', border: 'none', borderRadius: '8px', width: '32px', height: '32px', color: 'var(--text-primary)', cursor: 'pointer', fontSize: '18px' }}
+              >×</button>
+            </div>
+            <div style={{ padding: '16px', overflow: 'auto', display: 'flex', justifyContent: 'center', alignItems: 'center', flex: 1, minHeight: '300px' }}>
+              {previewDoc.mime_type === 'application/pdf' ? (
+                <iframe src={previewDoc.blobUrl} title={previewDoc.original_name} style={{ width: '100%', height: '72vh', border: 'none', borderRadius: '8px' }} />
+              ) : (
+                <img src={previewDoc.blobUrl} alt={previewDoc.original_name} style={{ maxWidth: '100%', maxHeight: '72vh', objectFit: 'contain', borderRadius: '8px' }} />
+              )}
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
       {/* Contract Renewal Modal */}
       {showContractModal && contractEmp && createPortal(
         <div
@@ -1178,6 +1474,38 @@ export default function EmployeeManagement() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Preview Document Modal */}
+      {previewDoc && createPortal(
+        <div
+          onClick={() => { URL.revokeObjectURL(previewDoc.blobUrl); setPreviewDoc(null); }}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 3500, padding: '20px', backdropFilter: 'blur(6px)' }}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            style={{ width: '100%', maxWidth: '820px', maxHeight: '90vh', background: 'var(--bg-surface-opaque)', borderRadius: '18px', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
+          >
+            <div style={{ padding: '14px 20px', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ fontWeight: 700, fontSize: '14px', color: 'var(--text-primary)' }}>
+                {previewDoc.category} — {previewDoc.original_name}
+              </div>
+              <button
+                type="button"
+                onClick={() => { URL.revokeObjectURL(previewDoc.blobUrl); setPreviewDoc(null); }}
+                style={{ background: 'var(--bg-hover)', border: 'none', borderRadius: '8px', width: '32px', height: '32px', color: 'var(--text-primary)', cursor: 'pointer', fontSize: '18px' }}
+              >×</button>
+            </div>
+            <div style={{ padding: '16px', overflow: 'auto', display: 'flex', justifyContent: 'center', alignItems: 'center', flex: 1, minHeight: '300px' }}>
+              {previewDoc.mime_type === 'application/pdf' ? (
+                <iframe src={previewDoc.blobUrl} title={previewDoc.original_name} style={{ width: '100%', height: '72vh', border: 'none', borderRadius: '8px' }} />
+              ) : (
+                <img src={previewDoc.blobUrl} alt={previewDoc.original_name} style={{ maxWidth: '100%', maxHeight: '72vh', objectFit: 'contain', borderRadius: '8px' }} />
+              )}
+            </div>
           </div>
         </div>,
         document.body

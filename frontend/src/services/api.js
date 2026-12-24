@@ -505,6 +505,25 @@ export const staffApi = {
   getHistory: (id) => api.get(`/staff/${id}/history`),
   addHistory: (id, data) => api.post(`/staff/${id}/history`, data),
   renewContract: (id, data) => api.post(`/staff/${id}/renew-contract`, data),
+  getDocuments: (id) => api.get(`/staff/${id}/documents`),
+  uploadDocument: (id, formData) => api.post(`/staff/${id}/documents`, formData),
+  deleteDocument: (id, docId) => api.delete(`/staff/${id}/documents/${docId}`),
+  fetchDocumentBlob: async (id, docId, download = false) => {
+    const token = localStorage.getItem('auth_token');
+    const url = `${API_BASE}/staff/${id}/documents/${docId}/file${download ? '?download=1' : ''}`;
+    const res = await fetch(url, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      let msg = 'Gagal memuat berkas.';
+      try {
+        const j = await res.json();
+        if (j?.message) msg = j.message;
+      } catch {}
+      throw new Error(msg);
+    }
+    return res.blob();
+  },
 };
 
 /**
