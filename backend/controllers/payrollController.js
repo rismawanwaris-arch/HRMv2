@@ -79,7 +79,8 @@ exports.generateEntries = async (req, res) => {
       [startDate]
     );
 
-    let created = 0, updated = 0;
+    let created = 0, updated = 0, removed = 0;
+    const includedEmployeeIds = [];
     await query.run('BEGIN TRANSACTION');
     try {
       for (const emp of employees) {
@@ -117,7 +118,11 @@ exports.generateEntries = async (req, res) => {
           effectiveSalary = calcResignProratedSalary(emp.salary, effectiveDays, totalPeriodDays);
           effectiveAllowance = 0; // Karyawan resign di tengah periode tidak mendapat tunjangan
           effectiveDeductionAbsent = 0; // Sudah dihitung harian sehingga tidak dipotong dua kali
+          if (effectiveDays === 0) {
+            continue;
+          }
         }
+        includedEmployeeIds.push(emp.id);
 
         const deduction_kasbon = att ? att.cash_advance : 0;
         const deduction_absent = effectiveDeductionAbsent;
@@ -249,13 +254,30 @@ exports.generateEntries = async (req, res) => {
           created++;
         }
       }
+
+      if (includedEmployeeIds.length > 0) {
+        const placeholders = includedEmployeeIds.map(() => '?').join(',');
+        const delRes = await query.run(
+          `DELETE FROM payroll_entries WHERE payroll_period_id = ? AND employee_id NOT IN (${placeholders})`,
+          [pp.id, ...includedEmployeeIds]
+        );
+        removed = delRes.changes || 0;
+      } else {
+        const delRes = await query.run(
+          'DELETE FROM payroll_entries WHERE payroll_period_id = ?',
+          [pp.id]
+        );
+        removed = delRes.changes || 0;
+      }
+
       await query.run('COMMIT');
     } catch (txErr) {
       await query.run('ROLLBACK').catch(() => {});
       throw txErr;
     }
 
-    res.json({ success: true, message: `Payroll di-generate: ${created} baru, ${updated} diperbarui.`, created, updated });
+    const removedMsg = removed > 0 ? `, ${removed} dihapus` : '';
+    res.json({ success: true, message: `Payroll di-generate: ${created} baru, ${updated} diperbarui${removedMsg}.`, created, updated, removed });
   } catch (err) {
     console.error(err);
     res.status(500).json({ success: false, message: 'Server error.' });
