@@ -536,14 +536,63 @@ function InputHarian({ branches }) {
 // ──────────────────────────────────────────────────────────────────────────────
 
 const DAY_ID = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+const MONTHS_SHORT_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 
 function formatDate(dateStr) {
   const d = new Date(dateStr + 'T00:00:00');
-  return `${DAY_ID[d.getDay()]}, ${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+  return `${DAY_ID[d.getDay()]}, ${String(d.getDate()).padStart(2, '0')} ${MONTHS_SHORT_ID[d.getMonth()]}`;
+}
+
+function getInitials(name = '') {
+  const parts = String(name).trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function timeToMinutes(hhmm) {
+  if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return null;
+  const [h, m] = hhmm.split(':').map(Number);
+  return h * 60 + m;
+}
+
+function getLateMinutes(row, isCs, cutoffs, csCutoffs) {
+  if (row.status !== 'Telat' || !row.check_in_time) return 0;
+  const cutoff = isCs
+    ? (row.shift === 'Sore' ? csCutoffs.sore : row.shift === 'Siang' ? csCutoffs.siang : csCutoffs.pagi)
+    : (row.shift === 'Siang' ? cutoffs.siang : cutoffs.pagi);
+  const inMin = timeToMinutes(row.check_in_time);
+  const cutMin = timeToMinutes(cutoff);
+  if (inMin === null || cutMin === null || inMin <= cutMin) return 0;
+  return inMin - cutMin;
+}
+
+function buildPeriodDates(startDate, endDate) {
+  if (!startDate || !endDate) return [];
+  const res = [];
+  const [sy, sm, sd] = startDate.split('-').map(Number);
+  const [ey, em, ed] = endDate.split('-').map(Number);
+  let cur = Date.UTC(sy, sm - 1, sd);
+  const end = Date.UTC(ey, em - 1, ed);
+  while (cur <= end && res.length < 45) {
+    const dt = new Date(cur);
+    const yyyy = dt.getUTCFullYear();
+    const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(dt.getUTCDate()).padStart(2, '0');
+    res.push(`${yyyy}-${mm}-${dd}`);
+    cur += 86400000;
+  }
+  return res;
 }
 
 function DetailModal({ emp, period, onClose }) {
   const [details, setDetails] = useState([]);
+  const [periodRange, setPeriodRange] = useState(null);
+  const [isCs, setIsCs] = useState(false);
+  const [cutoffs, setCutoffs] = useState({ pagi: '06:30', siang: '14:30' });
+  const [csCutoffs, setCsCutoffs] = useState({ pagi: '06:30', siang: '11:30', sore: '16:30' });
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [viewMode, setViewMode] = useState('list');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -559,11 +608,19 @@ function DetailModal({ emp, period, onClose }) {
     let active = true;
     setLoading(true);
     setError('');
+    setStatusFilter('ALL');
     attendanceApi.getEmployeeDailyDetail(emp.id, period)
       .then(res => {
         if (!active) return;
-        if (res.success) setDetails(res.data || []);
-        else setError(res.message || 'Gagal memuat detail absensi.');
+        if (res.success) {
+          setDetails(res.data || []);
+          if (res.period_range) setPeriodRange(res.period_range);
+          setIsCs(Boolean(res.is_cs));
+          if (res.cutoffs) setCutoffs(res.cutoffs);
+          if (res.cs_cutoffs) setCsCutoffs(res.cs_cutoffs);
+        } else {
+          setError(res.message || 'Gagal memuat detail absensi.');
+        }
       })
       .catch(err => {
         if (active) setError(err.message || 'Gagal memuat detail absensi.');
@@ -582,74 +639,271 @@ function DetailModal({ emp, period, onClose }) {
     sakit: details.filter(d => d.status === 'Sakit').length,
     cuti: details.filter(d => d.status === 'Cuti').length,
     libur: details.filter(d => d.status === 'Libur').length,
+    fullday: details.filter(d => d.shift === 'Fullday' && ['Hadir', 'Telat'].includes(d.status)).length,
   };
+  const normalWork = details.filter(d => d.shift !== 'Fullday' && ['Hadir', 'Telat'].includes(d.status)).length;
+  const effectiveDays = normalWork + ringkasan.fullday * 2 + ringkasan.cuti;
+  const totalCheckIns = ringkasan.hadir + ringkasan.telat;
+  const onTimePct = totalCheckIns > 0 ? Math.round((ringkasan.hadir / totalCheckIns) * 100) : 100;
+
+  const filteredDetails = details.filter(d => {
+    if (statusFilter === 'ALL') return true;
+    if (statusFilter === 'Fullday') return d.shift === 'Fullday' && ['Hadir', 'Telat'].includes(d.status);
+    return d.status === statusFilter;
+  });
+
+  const filterPills = [
+    { key: 'ALL', label: 'Semua', count: details.length, color: 'var(--text-primary)', bg: 'var(--bg-hover)' },
+    { key: 'Hadir', label: 'Hadir', count: ringkasan.hadir, color: '#10b981', bg: 'rgba(16,185,129,0.14)' },
+    { key: 'Telat', label: 'Telat', count: ringkasan.telat, color: '#f59e0b', bg: 'rgba(245,158,11,0.14)' },
+    { key: 'Fullday', label: 'Fullday', count: ringkasan.fullday, color: '#ec4899', bg: 'rgba(236,72,153,0.14)' },
+    { key: 'Libur', label: 'Libur', count: ringkasan.libur, color: '#a855f7', bg: 'rgba(168,85,247,0.14)' },
+    { key: 'Tidak Hadir', label: 'Tdk Hadir', count: ringkasan.absen, color: '#ef4444', bg: 'rgba(239,68,68,0.14)' },
+    { key: 'Izin', label: 'Izin', count: ringkasan.izin, color: '#6366f1', bg: 'rgba(99,102,241,0.14)' },
+    { key: 'Sakit', label: 'Sakit', count: ringkasan.sakit, color: '#3b82f6', bg: 'rgba(59,130,246,0.14)' },
+    { key: 'Cuti', label: 'Cuti', count: ringkasan.cuti, color: '#14b8a6', bg: 'rgba(20,184,166,0.14)' },
+  ];
+
+  const byDate = Object.fromEntries(details.map(d => [d.date, d]));
+  const calendarDates = periodRange ? buildPeriodDates(periodRange.startDate, periodRange.endDate) : [];
+  const firstDayOffset = calendarDates.length > 0
+    ? (new Date(calendarDates[0] + 'T00:00:00').getDay() + 6) % 7 // Monday-first (0..6)
+    : 0;
 
   return createPortal(
     <div style={{
-      position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 3000,
-      display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px',
-      backdropFilter: 'blur(4px)', overscrollBehavior: 'contain',
+      position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.72)', zIndex: 3000,
+      display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px',
+      backdropFilter: 'blur(6px)', overscrollBehavior: 'contain',
     }} onClick={onClose}>
       <div style={{
-        background: 'var(--bg-surface-opaque)', borderRadius: '16px',
-        width: '100%', maxWidth: '600px', maxHeight: '82vh',
+        background: 'var(--bg-surface-opaque)', borderRadius: '20px',
+        width: '100%', maxWidth: '740px', maxHeight: '88vh',
         display: 'flex', flexDirection: 'column',
-        boxShadow: '0 24px 80px rgba(0,0,0,0.5)', border: '1px solid var(--border-color)',
+        boxShadow: '0 24px 80px rgba(0,0,0,0.5), var(--shadow-border)',
+        border: '1px solid var(--border-color)',
+        overflow: 'hidden',
       }} onClick={e => e.stopPropagation()}>
 
         {/* Header */}
         <div style={{ padding: '20px 24px 16px', borderBottom: '1px solid var(--border-color)', flexShrink: 0 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-            <div>
-              <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: 'var(--text-primary)' }}>{emp.name}</h3>
-              <p style={{ margin: '3px 0 0', fontSize: '13px', color: 'var(--text-muted)' }}>
-                {emp.branch_name || 'Tanpa Cabang'} · Periode {period}
-              </p>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '14px', minWidth: 0 }}>
+              <div style={{
+                width: '44px', height: '44px', borderRadius: '14px', flexShrink: 0,
+                background: 'linear-gradient(135deg, var(--primary), var(--secondary))',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                color: '#fff', fontWeight: 800, fontSize: '15px', letterSpacing: '0.5px',
+                boxShadow: '0 4px 14px var(--primary-glow)',
+              }}>
+                {getInitials(emp.name)}
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800, color: 'var(--text-primary)' }}>{emp.name}</h3>
+                  {emp.employee_type && (
+                    <span style={{ background: 'rgba(59,130,246,0.14)', color: '#3b82f6', padding: '2px 8px', borderRadius: '8px', fontSize: '10px', fontWeight: 700 }}>
+                      {emp.employee_type}
+                    </span>
+                  )}
+                  {isCs && (
+                    <span style={{ background: 'rgba(139,92,246,0.16)', color: 'var(--color-primary)', padding: '2px 8px', borderRadius: '8px', fontSize: '10px', fontWeight: 700 }}>
+                      CS · 3 Shift
+                    </span>
+                  )}
+                  {emp.employee_status && emp.employee_status !== 'Active' && (
+                    <span style={{ background: 'rgba(239,68,68,0.14)', color: '#ef4444', padding: '2px 8px', borderRadius: '8px', fontSize: '10px', fontWeight: 700 }}>
+                      Resign{emp.resign_date ? ` (${emp.resign_date.slice(8, 10)}/${emp.resign_date.slice(5, 7)})` : ''}
+                    </span>
+                  )}
+                </div>
+                <p style={{ margin: '4px 0 0', fontSize: '12.5px', color: 'var(--text-muted)' }}>
+                  {emp.branch_name || 'Tanpa Cabang'} · {periodRange?.label || `Periode ${period}`}
+                </p>
+              </div>
             </div>
-            <button type="button" onClick={onClose} style={{
-              background: 'var(--bg-input)', border: '1px solid var(--border-color)',
-              color: 'var(--text-muted)', fontSize: '14px', cursor: 'pointer',
-              padding: '4px 10px', borderRadius: '8px', fontFamily: 'inherit', lineHeight: 1.5,
-            }}>✕</button>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              {!loading && !error && (
+                <div style={{
+                  background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.3)',
+                  borderRadius: '12px', padding: '6px 12px', textAlign: 'right',
+                }}>
+                  <div style={{ fontSize: '15px', fontWeight: 800, color: '#10b981', fontVariantNumeric: 'tabular-nums' }}>
+                    {effectiveDays} Hari Efektif
+                  </div>
+                  <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
+                    {normalWork} normal · {ringkasan.fullday} fullday (×2)
+                  </div>
+                </div>
+              )}
+              <button type="button" onClick={onClose} aria-label="Tutup" style={{
+                background: 'var(--bg-input)', border: '1px solid var(--border-color)',
+                color: 'var(--text-muted)', fontSize: '15px', cursor: 'pointer',
+                width: '34px', height: '34px', borderRadius: '10px', fontFamily: 'inherit',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+              }}>✕</button>
+            </div>
           </div>
 
-          {/* Mini ringkasan */}
+          {/* Punctuality progress bar */}
           {!loading && !error && details.length > 0 && (
-            <div style={{ display: 'flex', gap: '12px', marginTop: '14px', flexWrap: 'wrap' }}>
-              {[
-                ['Hadir', ringkasan.hadir, '#10b981'],
-                ['Telat', ringkasan.telat, '#f59e0b'],
-                ['Tdk Hadir', ringkasan.absen, '#ef4444'],
-                ['Izin', ringkasan.izin, '#6366f1'],
-                ['Sakit', ringkasan.sakit, '#3b82f6'],
-                ['Cuti', ringkasan.cuti, '#14b8a6'],
-                ['Libur', ringkasan.libur, '#a855f7'],
-              ].map(([lbl, val, clr]) => (
-                <div key={lbl} style={{
-                  background: `${clr}18`, border: `1px solid ${clr}30`,
-                  borderRadius: '8px', padding: '6px 12px', textAlign: 'center', minWidth: '64px',
-                }}>
-                  <div style={{ fontSize: '18px', fontWeight: 700, color: clr }}>{val}</div>
-                  <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '1px' }}>{lbl}</div>
-                </div>
-              ))}
+            <div style={{ marginTop: '14px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: 'var(--text-muted)', marginBottom: '5px' }}>
+                <span>Proporsi Kehadiran ({details.length} hari tercatat)</span>
+                <span style={{ fontWeight: 700, color: onTimePct >= 80 ? '#10b981' : '#f59e0b', fontVariantNumeric: 'tabular-nums' }}>
+                  Ketepatan Waktu: {onTimePct}% ({ringkasan.hadir}/{totalCheckIns || 0})
+                </span>
+              </div>
+              <div style={{ height: '6px', borderRadius: '999px', background: 'var(--bg-input)', overflow: 'hidden', display: 'flex', gap: '1px' }}>
+                {[
+                  [ringkasan.hadir, '#10b981'],
+                  [ringkasan.telat, '#f59e0b'],
+                  [ringkasan.libur + ringkasan.cuti, '#a855f7'],
+                  [ringkasan.izin + ringkasan.sakit, '#3b82f6'],
+                  [ringkasan.absen, '#ef4444'],
+                ].map(([cnt, clr], idx) => cnt > 0 ? (
+                  <div key={idx} style={{ width: `${(cnt / details.length) * 100}%`, background: clr, height: '100%' }} />
+                ) : null)}
+              </div>
+            </div>
+          )}
+
+          {/* Interactive Filter Pills + View Switcher */}
+          {!loading && !error && details.length > 0 && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', marginTop: '14px', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                {filterPills.map(p => {
+                  const active = statusFilter === p.key;
+                  const isZero = p.count === 0 && p.key !== 'ALL';
+                  return (
+                    <button
+                      key={p.key}
+                      type="button"
+                      disabled={isZero}
+                      onClick={() => { setStatusFilter(p.key); if (viewMode !== 'list') setViewMode('list'); }}
+                      style={{
+                        display: 'inline-flex', alignItems: 'center', gap: '5px',
+                        padding: '5px 10px', borderRadius: '10px',
+                        border: active ? `1.5px solid ${p.color}` : '1px solid var(--border-color)',
+                        background: active ? p.bg : 'transparent',
+                        color: active ? p.color : 'var(--text-secondary)',
+                        opacity: isZero ? 0.42 : 1,
+                        fontSize: '11.5px', fontWeight: active ? 700 : 600,
+                        cursor: isZero ? 'default' : 'pointer',
+                        fontVariantNumeric: 'tabular-nums',
+                      }}
+                    >
+                      <span>{p.label}</span>
+                      <span style={{
+                        background: active ? p.color : 'var(--bg-input)',
+                        color: active ? '#fff' : p.color,
+                        padding: '0 6px', borderRadius: '999px', fontSize: '10.5px', fontWeight: 700,
+                      }}>{p.count}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div style={{ display: 'flex', background: 'var(--bg-input)', padding: '3px', borderRadius: '10px', border: '1px solid var(--border-color)' }}>
+                {[
+                  ['list', '📋 Daftar'],
+                  ['calendar', '🗓️ Kalender'],
+                ].map(([mode, lbl]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setViewMode(mode)}
+                    style={{
+                      padding: '4px 10px', borderRadius: '7px', border: 'none', cursor: 'pointer',
+                      fontSize: '11.5px', fontWeight: 600,
+                      background: viewMode === mode ? 'var(--bg-card)' : 'transparent',
+                      color: viewMode === mode ? 'var(--text-primary)' : 'var(--text-muted)',
+                      boxShadow: viewMode === mode ? '0 1px 4px rgba(0,0,0,0.18)' : 'none',
+                    }}
+                  >{lbl}</button>
+                ))}
+              </div>
             </div>
           )}
         </div>
 
         {/* Body */}
-        <div style={{ overflowY: 'auto', flex: 1 }}>
+        <div style={{ overflowY: 'auto', flex: 1, overscrollBehavior: 'contain', padding: viewMode === 'calendar' ? '16px 24px' : '0' }}>
           {loading ? (
-            <div style={{ textAlign: 'center', padding: '48px', color: 'var(--text-muted)' }}>
-              <div className="loading-spinner" style={{ margin: '0 auto 10px' }} />Memuat data...
+            <div style={{ textAlign: 'center', padding: '56px', color: 'var(--text-muted)' }}>
+              <div className="loading-spinner" style={{ margin: '0 auto 10px' }} />Memuat data absensi...
             </div>
           ) : error ? (
-            <div style={{ textAlign: 'center', padding: '48px', color: 'var(--color-danger)' }}>
+            <div style={{ textAlign: 'center', padding: '56px', color: 'var(--color-danger)' }}>
               ⚠ {error}
             </div>
           ) : details.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '48px', color: 'var(--text-muted)' }}>
+            <div style={{ textAlign: 'center', padding: '56px', color: 'var(--text-muted)' }}>
               Belum ada catatan absensi untuk periode ini.
+            </div>
+          ) : viewMode === 'calendar' ? (
+            <div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: '6px', marginBottom: '6px' }}>
+                {['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map(day => (
+                  <div key={day} style={{ textAlign: 'center', fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', padding: '4px 0' }}>
+                    {day}
+                  </div>
+                ))}
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: '6px' }}>
+                {Array.from({ length: firstDayOffset }).map((_, i) => (
+                  <div key={`pad-${i}`} style={{ minHeight: '62px' }} />
+                ))}
+                {calendarDates.map(dateStr => {
+                  const rec = byDate[dateStr];
+                  const dObj = new Date(dateStr + 'T00:00:00');
+                  const dayNum = dObj.getDate();
+                  const monthShort = MONTHS_SHORT_ID[dObj.getMonth()];
+                  const isFullday = rec?.shift === 'Fullday' && ['Hadir', 'Telat'].includes(rec?.status);
+                  const badgeColor = !rec
+                    ? 'var(--text-muted)'
+                    : isFullday
+                      ? '#ec4899'
+                      : (STATUS_COLORS[rec.status]?.color || '#6b7280');
+                  const badgeBg = !rec
+                    ? 'var(--bg-input)'
+                    : isFullday
+                      ? 'rgba(236,72,153,0.12)'
+                      : (STATUS_COLORS[rec.status]?.bg || 'var(--bg-input)');
+                  return (
+                    <div
+                      key={dateStr}
+                      title={rec ? `${dateStr}: ${rec.shift || ''} · ${rec.status}${rec.check_in_time ? ` (${rec.check_in_time})` : ''}` : `${dateStr}: Belum ada catatan`}
+                      style={{
+                        minHeight: '64px', borderRadius: '10px', padding: '6px 7px',
+                        background: badgeBg,
+                        border: `1px solid ${rec ? `${badgeColor}40` : 'var(--border-color)'}`,
+                        display: 'flex', flexDirection: 'column', justifyContent: 'space-between',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
+                          {dayNum} {dayNum === 1 || dateStr === calendarDates[0] ? monthShort : ''}
+                        </span>
+                        {isFullday && (
+                          <span style={{ fontSize: '9px', fontWeight: 800, color: '#ec4899' }}>2×</span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: '10px', fontWeight: 700, color: badgeColor, lineHeight: 1.2 }}>
+                        {rec ? (isFullday ? 'Fullday' : rec.status) : '—'}
+                      </div>
+                      <div style={{ fontSize: '10px', color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                        {rec?.check_in_time || ''}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : filteredDetails.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: '48px', color: 'var(--text-muted)' }}>
+              Tidak ada data dengan filter <strong>{statusFilter}</strong>.
             </div>
           ) : (
             <table className="data-table">
@@ -663,26 +917,66 @@ function DetailModal({ emp, period, onClose }) {
                 </tr>
               </thead>
               <tbody>
-                {details.map(d => (
-                  <tr key={d.id}>
-                    <td style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{formatDate(d.date)}</td>
-                    <td>
-                      <span style={{
-                        background: d.shift === 'Fullday' ? 'rgba(236,72,153,0.14)' : d.shift === 'Sore' ? 'rgba(139,92,246,0.14)' : d.shift === 'Siang' ? 'rgba(245,158,11,0.12)' : 'rgba(99,102,241,0.12)',
-                        color: d.shift === 'Fullday' ? '#ec4899' : d.shift === 'Sore' ? '#8b5cf6' : d.shift === 'Siang' ? '#f59e0b' : '#6366f1',
-                        padding: '2px 8px', borderRadius: '8px', fontSize: '11px', fontWeight: 600,
-                      }}>{d.shift || '—'}</span>
-                    </td>
-                    <td style={{ textAlign: 'center', fontWeight: 700, fontSize: '14px', letterSpacing: '0.5px', color: d.check_in_time ? 'var(--text-primary)' : 'var(--text-muted)' }}>
-                      {d.check_in_time || '—'}
-                    </td>
-                    <td style={{ textAlign: 'center' }}><StatusBadge status={d.status} /></td>
-                    <td style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{d.notes || '—'}</td>
-                  </tr>
-                ))}
+                {filteredDetails.map(d => {
+                  const isFullday = d.shift === 'Fullday' && ['Hadir', 'Telat'].includes(d.status);
+                  const accentColor = isFullday
+                    ? '#ec4899'
+                    : (STATUS_COLORS[d.status]?.color || 'transparent');
+                  const lateMins = getLateMinutes(d, isCs, cutoffs, csCutoffs);
+                  return (
+                    <tr key={d.id} style={{ borderLeft: `3px solid ${accentColor}` }}>
+                      <td style={{ fontWeight: 600, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{formatDate(d.date)}</td>
+                      <td>
+                        <span style={{
+                          background: d.shift === 'Fullday' ? 'rgba(236,72,153,0.14)' : d.shift === 'Sore' ? 'rgba(139,92,246,0.14)' : d.shift === 'Siang' ? 'rgba(245,158,11,0.12)' : 'rgba(99,102,241,0.12)',
+                          color: d.shift === 'Fullday' ? '#ec4899' : d.shift === 'Sore' ? '#8b5cf6' : d.shift === 'Siang' ? '#f59e0b' : '#6366f1',
+                          padding: '2px 8px', borderRadius: '8px', fontSize: '11px', fontWeight: 700, whiteSpace: 'nowrap',
+                        }}>
+                          {d.shift === 'Fullday' ? 'Fullday · 2h' : (d.shift || '—')}
+                        </span>
+                      </td>
+                      <td style={{ textAlign: 'center', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                        <span style={{ fontWeight: 700, fontSize: '14px', letterSpacing: '0.4px', color: d.check_in_time ? 'var(--text-primary)' : 'var(--text-muted)' }}>
+                          {d.check_in_time || '—'}
+                        </span>
+                        {lateMins > 0 && (
+                          <span style={{
+                            marginLeft: '6px', background: 'rgba(245,158,11,0.16)', color: '#f59e0b',
+                            padding: '1px 6px', borderRadius: '6px', fontSize: '10px', fontWeight: 700,
+                          }}>
+                            +{lateMins} mnt
+                          </span>
+                        )}
+                      </td>
+                      <td style={{ textAlign: 'center' }}><StatusBadge status={d.status} /></td>
+                      <td style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{d.notes || '—'}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}
+        </div>
+
+        {/* Footer */}
+        <div style={{
+          padding: '12px 24px', borderTop: '1px solid var(--border-color)', flexShrink: 0,
+          display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap',
+          background: 'var(--bg-secondary)',
+        }}>
+          <div style={{ fontSize: '12px', color: 'var(--text-muted)', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+            <span>
+              Tukar Libur: <strong style={{ color: '#ec4899' }}>{ringkasan.fullday} Fullday</strong> / <strong style={{ color: '#a855f7' }}>{ringkasan.libur} Libur</strong>{' '}
+              {ringkasan.fullday >= ringkasan.libur ? (
+                <span style={{ color: '#10b981', fontWeight: 600 }}>· Terpenuhi</span>
+              ) : (
+                <span style={{ color: '#f59e0b', fontWeight: 600 }}>· Kurang {ringkasan.libur - ringkasan.fullday}</span>
+              )}
+            </span>
+          </div>
+          <button type="button" onClick={onClose} className="btn btn-secondary" style={{ padding: '6px 16px', fontSize: '12.5px' }}>
+            Tutup
+          </button>
         </div>
       </div>
     </div>,

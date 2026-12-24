@@ -253,11 +253,34 @@ exports.getEmployeeDailyDetail = async (req, res) => {
     const startDay = parseInt(settings.payroll_period_start_day, 10) || 29;
     const endDay = parseInt(settings.payroll_period_end_day, 10) || 28;
     const { startDate, endDate } = getPeriodDateRange(period, startDay, endDay);
+    const emp = await query.get(
+      `SELECT e.id, e.position, e.employee_type, b.name AS branch_name
+       FROM employees e
+       LEFT JOIN branches b ON e.branch_id = b.id
+       WHERE e.id = ?`,
+      [employeeId]
+    );
+    const isCs = isCsEmployee(emp);
+    const csSchedules = require('../utils/attendanceSync').getCsSchedules(settings);
     const rows = await query.all(
       'SELECT * FROM daily_attendance WHERE employee_id = ? AND date BETWEEN ? AND ? ORDER BY date ASC',
       [employeeId, startDate, endDate]
     );
-    res.json({ success: true, data: rows });
+    res.json({
+      success: true,
+      data: rows,
+      is_cs: isCs,
+      period_range: { startDate, endDate, label: getPeriodLabel(period, startDay, endDay) },
+      cutoffs: {
+        pagi: normalizeTimeHHMM(settings.shift_pagi_cutoff) || '06:30',
+        siang: normalizeTimeHHMM(settings.shift_siang_cutoff) || '14:30',
+      },
+      cs_cutoffs: {
+        pagi: csSchedules.Pagi.cutoff,
+        siang: csSchedules.Siang.cutoff,
+        sore: csSchedules.Sore.cutoff,
+      },
+    });
   } catch (err) {
     console.error('API Error (attendance getEmployeeDailyDetail):', err);
     res.status(500).json({ success: false, message: 'Server error.' });
