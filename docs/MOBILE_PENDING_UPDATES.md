@@ -20,10 +20,11 @@ Dokumen ini menjadi catatan tunggal setiap perubahan fitur/API di Website & Back
     5. Tambahkan *sliding refresh* ke `POST /mobile/session/refresh` saat sisa token `< 30 menit`.
   - **Panduan Lengkap:** [`docs/FLUTTER_SESSION_MANAGEMENT_GUIDE.md`](./FLUTTER_SESSION_MANAGEMENT_GUIDE.md)
 
-- [ ] **`[OPSIONAL]` Absensi Backup Antar Cabang & Skema Tarif Backup** *(2026-12-24)*
-  - **Ringkasan:** Website & Backend kini mendukung pencatatan sesi **Backup Antar Cabang** (`POST /api/attendance/backup`, `DELETE /api/attendance/backup/:id`) untuk shift Pagi/Siang (dan Sore untuk CS), pengaturan **Tarif Upah Backup** (`/api/settings/backup-rates`, default Bandung Rp 100.000 & Cimahi Rp 70.000 per shift), serta perhitungan otomatis **Bonus Backup** pada `payroll_entries`. Endpoint mobile (`POST /api/mobile/attendance/checkin`) **100% *backward compatible*** tanpa perubahan wajib di APK.
+- [ ] **`[OPSIONAL]` Absensi Backup Antar Cabang, Skema Tarif & Potongan Skema A** *(2026-12-24)*
+  - **Ringkasan:** Website & Backend kini mendukung pencatatan sesi **Backup Antar Cabang** (`POST /api/attendance/backup`, `DELETE /api/attendance/backup/:id`) untuk shift Pagi/Siang (dan Sore untuk CS), pengaturan **Tarif Upah Backup** (`/api/settings/backup-rates`, default Bandung Rp 100.000 & Cimahi Rp 70.000 per shift), opsi **`charge_replaced` (Skema A)** agar biaya backup dapat dibebankan ke karyawan yang digantikan tanpa potongan absen ganda (`deduction_backup` pada `payroll_entries`), serta perhitungan otomatis **Bonus Backup** (`bonus_backup`). Endpoint mobile (`POST /api/mobile/attendance/checkin`) **100% *backward compatible*** tanpa perubahan wajib di APK.
   - **Yang perlu dilakukan di Flutter (opsional):**
-    1. Jika suatu saat ingin karyawan input absen backup langsung dari HP, tambahkan opsi "Absen sebagai Backup" dengan pilihan `branch_id` tujuan & `replaced_employee_id`.
+    1. Jika suatu saat ingin karyawan input absen backup langsung dari HP, tambahkan opsi "Absen sebagai Backup" dengan pilihan `branch_id` tujuan, `replaced_employee_id`, serta flag opsional `charge_replaced`.
+    2. Jika menampilkan rincian slip gaji di mobile, tampilkan baris potongan `deduction_backup` ("Potongan Dibackup") bila nilainya `> 0`.
 
 - [ ] **`[OPSIONAL]` Shift `Fullday` (Bobot 2 Hari) & Karyawan Resign di Absensi/Payroll** *(2026-12-23)*
   - **Ringkasan:** `PUT /api/attendance/daily/:employeeId/:date` dan `POST /api/mobile/attendance/checkin` kini menerima shift `Fullday` (cutoff pagi, bobot 2 hari kerja di rekap bulanan). `GET /api/attendance/monthly` mengembalikan `days_fullday`, `effective_days`, `employee_status`, dan `resign_date`. Generate Payroll otomatis menghitung gaji prorata harian (`salary / hari_periode × effective_days`) tanpa tunjangan/bonus untuk karyawan yang resign di tengah periode. 100% *backward compatible* dengan APK lama.

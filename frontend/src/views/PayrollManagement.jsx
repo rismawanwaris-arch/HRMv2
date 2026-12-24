@@ -79,6 +79,7 @@ function SlipModal({ slip, onClose }) {
     (slip.deduction_kasbon || 0) +
     (slip.deduction_loan || 0) +
     (slip.deduction_absent || 0) +
+    (slip.deduction_backup || 0) +
     (slip.deduction_late || 0) +
     (slip.deduction_fake_money || 0) +
     (slip.bpjs_kes_emp || 0) +
@@ -133,6 +134,7 @@ function SlipModal({ slip, onClose }) {
           {slip.deduction_kasbon > 0 && <Row label="Kasbon" value={`(${fmtRp(slip.deduction_kasbon)})`} red />}
           {slip.deduction_loan > 0 && <Row label="Cicilan Pinjaman" value={`(${fmtRp(slip.deduction_loan)})`} red />}
           {slip.deduction_absent > 0 && <Row label="Tidak Masuk" value={`(${fmtRp(slip.deduction_absent)})`} red />}
+          {slip.deduction_backup > 0 && <Row label="Potongan Dibackup" value={`(${fmtRp(slip.deduction_backup)})`} red />}
           {slip.deduction_late > 0 && <Row label="Terlambat" value={`(${fmtRp(slip.deduction_late)})`} red />}
           {slip.deduction_fake_money > 0 && <Row label="Uang Palsu" value={`(${fmtRp(slip.deduction_fake_money)})`} red />}
           {slip.bpjs_kes_emp > 0 && <Row label="BPJS Kesehatan (Karyawan)" value={`(${fmtRp(slip.bpjs_kes_emp)})`} red />}
@@ -397,7 +399,7 @@ export default function PayrollManagement() {
 
   const totalGross = filteredEntries.reduce((s, e) => s + (e.salary || 0) + (e.allowance || 0), 0);
   const totalBonus = filteredEntries.reduce((s, e) => s + (e.bonus_penjualan || 0) + (e.bonus_tartun || 0) + (e.bonus_lain || 0) + (e.bonus_backup || 0) + (e.overtime_pay || 0) + (e.reimbursement_pay || 0) + (e.thr_pay || 0), 0);
-  const totalPot = filteredEntries.reduce((s, e) => s + (e.deduction_kasbon || 0) + (e.deduction_loan || 0) + (e.deduction_absent || 0) + (e.deduction_late || 0) + (e.deduction_fake_money || 0) + (e.bpjs_kes_emp || 0) + (e.bpjs_tk_emp || 0) + (e.pph21_deduction || 0), 0);
+  const totalPot = filteredEntries.reduce((s, e) => s + (e.deduction_kasbon || 0) + (e.deduction_loan || 0) + (e.deduction_absent || 0) + (e.deduction_backup || 0) + (e.deduction_late || 0) + (e.deduction_fake_money || 0) + (e.bpjs_kes_emp || 0) + (e.bpjs_tk_emp || 0) + (e.pph21_deduction || 0), 0);
   const totalTHP = filteredEntries.reduce((s, e) => s + (e.take_home_pay || 0), 0);
 
   const isLockedPeriod = Boolean(periodInfo && periodInfo.status !== 'Draft');
@@ -537,7 +539,7 @@ export default function PayrollManagement() {
                 <tbody>
                   {filteredEntries.map(e => {
                     const bonus = (e.bonus_penjualan || 0) + (e.bonus_tartun || 0) + (e.bonus_lain || 0) + (e.bonus_backup || 0) + (e.overtime_pay || 0) + (e.reimbursement_pay || 0) + (e.thr_pay || 0);
-                    const pot = (e.deduction_kasbon || 0) + (e.deduction_loan || 0) + (e.deduction_absent || 0) + (e.deduction_late || 0) + (e.deduction_fake_money || 0) + (e.bpjs_kes_emp || 0) + (e.bpjs_tk_emp || 0) + (e.pph21_deduction || 0);
+                    const pot = (e.deduction_kasbon || 0) + (e.deduction_loan || 0) + (e.deduction_absent || 0) + (e.deduction_backup || 0) + (e.deduction_late || 0) + (e.deduction_fake_money || 0) + (e.bpjs_kes_emp || 0) + (e.bpjs_tk_emp || 0) + (e.pph21_deduction || 0);
                     const bpjsEmp = (e.bpjs_kes_emp || 0) + (e.bpjs_tk_emp || 0);
                     return (
                       <tr key={e.id}>
@@ -567,9 +569,9 @@ export default function PayrollManagement() {
                         </td>
                         <td style={{ textAlign: 'right', fontSize: '13px', color: '#ef4444' }}>
                           <div>{pot > 0 ? `(${fmtRp(pot)})` : <span style={{ color: 'var(--text-muted)' }}>—</span>}</div>
-                          {(e.deduction_loan > 0 || bpjsEmp > 0 || e.pph21_deduction > 0) && (
+                          {(e.deduction_backup > 0 || e.deduction_loan > 0 || bpjsEmp > 0 || e.pph21_deduction > 0) && (
                             <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
-                              {[e.deduction_loan > 0 ? `Ccl ${fmt(e.deduction_loan)}` : '', bpjsEmp > 0 ? `BPJS ${fmt(bpjsEmp)}` : '', e.pph21_deduction > 0 ? `PPh ${fmt(e.pph21_deduction)}` : ''].filter(Boolean).join(' · ')}
+                              {[e.deduction_backup > 0 ? `Bck ${fmt(e.deduction_backup)}` : '', e.deduction_loan > 0 ? `Ccl ${fmt(e.deduction_loan)}` : '', bpjsEmp > 0 ? `BPJS ${fmt(bpjsEmp)}` : '', e.pph21_deduction > 0 ? `PPh ${fmt(e.pph21_deduction)}` : ''].filter(Boolean).join(' · ')}
                             </div>
                           )}
                         </td>

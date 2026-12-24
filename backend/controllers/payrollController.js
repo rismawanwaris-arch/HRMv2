@@ -1,6 +1,6 @@
 const { query } = require('../db');
 const { calcTHP, calcBPJS, calcPPh21TER, getPeriodDateRange, getPeriodTotalDays, calcResignProratedSalary, getPeriodLabel } = require('../utils/payrollCalc');
-const { sumBackupPay, getBackupExtraDays } = require('../utils/backupRates');
+const { sumBackupPay, sumBackupDeduction, getBackupExtraDays } = require('../utils/backupRates');
 const { decryptRow } = require('../utils/fieldCrypto');
 
 function todayLocalStr() {
@@ -163,6 +163,8 @@ exports.generateEntries = async (req, res) => {
         const backupSummary = isMidPeriodResign ? { total: 0, shifts: 0 } : await sumBackupPay(emp.id, startDate, endDate);
         const bonus_backup = backupSummary.total;
         const backup_shift_count = backupSummary.shifts;
+        const replacedBackup = await sumBackupDeduction(emp.id, startDate, endDate);
+        const deduction_backup = replacedBackup.total;
 
         const baseWage = effectiveSalary + effectiveAllowance;
         const useBpjs = bpjsGlobal && (emp.enable_bpjs === 1 || emp.bpjs_active === 'Aktif');
@@ -200,6 +202,7 @@ exports.generateEntries = async (req, res) => {
           deduction_kasbon,
           deduction_loan,
           deduction_absent,
+          deduction_backup,
           deduction_late,
           deduction_fake_money,
           bpjs_kes_emp: bpjs.bpjs_kes_emp,
@@ -214,7 +217,7 @@ exports.generateEntries = async (req, res) => {
               branch_id=?, salary=?, allowance=?, employee_type=?,
               bonus_penjualan=?, bonus_tartun=?, bonus_lain=?, bonus_backup=?, backup_shift_count=?,
               overtime_pay=?, reimbursement_pay=?, thr_pay=?,
-              deduction_kasbon=?, deduction_loan=?, deduction_absent=?, deduction_late=?, deduction_fake_money=?,
+              deduction_kasbon=?, deduction_loan=?, deduction_absent=?, deduction_backup=?, deduction_late=?, deduction_fake_money=?,
               bpjs_kes_emp=?, bpjs_tk_emp=?, bpjs_kes_company=?, bpjs_tk_company=?, pph21_deduction=?,
               take_home_pay=?, updated_at=CURRENT_TIMESTAMP
              WHERE id=?`,
@@ -222,7 +225,7 @@ exports.generateEntries = async (req, res) => {
               emp.branch_id, effectiveSalary, effectiveAllowance, emp.employee_type,
               bonus_penjualan, bonus_tartun, bonus_lain, bonus_backup, backup_shift_count,
               overtime_pay, reimbursement_pay, thr_pay,
-              deduction_kasbon, deduction_loan, deduction_absent, deduction_late, deduction_fake_money,
+              deduction_kasbon, deduction_loan, deduction_absent, deduction_backup, deduction_late, deduction_fake_money,
               bpjs.bpjs_kes_emp, bpjs.bpjs_tk_emp, bpjs.bpjs_kes_company, bpjs.bpjs_tk_company, pph21_deduction,
               thp, existing.id,
             ]
@@ -233,13 +236,13 @@ exports.generateEntries = async (req, res) => {
             `INSERT INTO payroll_entries
               (payroll_period_id, period, employee_id, branch_id, employee_type,
                salary, allowance, bonus_backup, backup_shift_count, overtime_pay, reimbursement_pay, thr_pay,
-               deduction_kasbon, deduction_loan, deduction_absent, deduction_late, deduction_fake_money,
+               deduction_kasbon, deduction_loan, deduction_absent, deduction_backup, deduction_late, deduction_fake_money,
                bpjs_kes_emp, bpjs_tk_emp, bpjs_kes_company, bpjs_tk_company, pph21_deduction, take_home_pay)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
             [
               pp.id, period, emp.id, emp.branch_id, emp.employee_type,
               effectiveSalary, effectiveAllowance, bonus_backup, backup_shift_count, overtime_pay, reimbursement_pay, thr_pay,
-              deduction_kasbon, deduction_loan, deduction_absent, deduction_late, deduction_fake_money,
+              deduction_kasbon, deduction_loan, deduction_absent, deduction_backup, deduction_late, deduction_fake_money,
               bpjs.bpjs_kes_emp, bpjs.bpjs_tk_emp, bpjs.bpjs_kes_company, bpjs.bpjs_tk_company, pph21_deduction, thp,
             ]
           );

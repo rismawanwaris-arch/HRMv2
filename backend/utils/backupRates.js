@@ -68,4 +68,18 @@ async function getBackupExtraDays(employeeId, startDate, endDate) {
   return row?.days || 0;
 }
 
-module.exports = { resolveBackupRate, sumBackupPay, getBackupExtraDays };
+/**
+ * Total backup deduction for an employee who was replaced with charge_replaced=1 (Skema A).
+ */
+async function sumBackupDeduction(employeeId, startDate, endDate) {
+  const row = await query.get(
+    `SELECT COALESCE(SUM(rate_amount), 0) AS total, COUNT(*) AS shifts
+     FROM attendance_backups
+     WHERE replaced_employee_id = ? AND date BETWEEN ? AND ?
+       AND status IN ('Hadir', 'Telat') AND COALESCE(charge_replaced, 0) = 1`,
+    [employeeId, startDate, endDate]
+  );
+  return { total: Math.round(row?.total || 0), shifts: row?.shifts || 0 };
+}
+
+module.exports = { resolveBackupRate, sumBackupPay, sumBackupDeduction, getBackupExtraDays };

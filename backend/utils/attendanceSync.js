@@ -256,7 +256,13 @@ async function syncEmployeePeriod(employeeId, period, settings, rules) {
   const { startDate, endDate } = getPeriodDateRange(period, startDay, endDay);
   const agg = await query.get(
     `SELECT
-       COUNT(CASE WHEN status = 'Tidak Hadir' THEN 1 END) AS days_absent,
+       COUNT(CASE WHEN status = 'Tidak Hadir' AND NOT EXISTS (
+         SELECT 1 FROM attendance_backups ab
+         WHERE ab.replaced_employee_id = daily_attendance.employee_id
+           AND ab.date = daily_attendance.date
+           AND ab.status IN ('Hadir', 'Telat')
+           AND COALESCE(ab.charge_replaced, 0) = 1
+       ) THEN 1 END) AS days_absent,
        COUNT(CASE WHEN is_late = 1 THEN 1 END) AS late_count
      FROM daily_attendance
      WHERE employee_id = ? AND date BETWEEN ? AND ?`,

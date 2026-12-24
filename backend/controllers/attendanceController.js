@@ -59,7 +59,7 @@ exports.getByDate = async (req, res) => {
     // Backup sessions (employees working at this branch on loan from other branches)
     let backupSql = `
       SELECT ab.id, ab.employee_id, ab.date, ab.shift, ab.branch_id, ab.check_in_time, ab.status, ab.is_late,
-             ab.replaced_employee_id, ab.rate_amount, ab.notes,
+             ab.replaced_employee_id, ab.charge_replaced, ab.rate_amount, ab.notes,
              e.name AS employee_name, e.position, e.employee_type, e.branch_id AS home_branch_id,
              hb.name AS home_branch_name, hb.city AS home_branch_city,
              tb.name AS branch_name, tb.city AS branch_city,
@@ -188,13 +188,25 @@ exports.createBackup = async (req, res) => {
 
     const rule = await resolveBackupRate(branch, date);
     const rate = rule ? Math.round(rule.amount_per_shift || 0) : 0;
+    const chargeReplaced =
+      replacedId &&
+      (req.body.charge_replaced === true || req.body.charge_replaced === 1 || req.body.charge_replaced === '1')
+        ? 1
+        : 0;
 
     const result = await query.run(
       `INSERT INTO attendance_backups
-        (employee_id, date, shift, branch_id, check_in_time, status, is_late, replaced_employee_id, rate_amount, rate_rule_id, notes, created_by)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-      [employeeId, date, shift, branchId, cleanTime || null, status, isLate, replacedId, rate, rule ? rule.id : null, notes, req.user?.username || null]
+        (employee_id, date, shift, branch_id, check_in_time, status, is_late, replaced_employee_id, charge_replaced, rate_amount, rate_rule_id, notes, created_by)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [employeeId, date, shift, branchId, cleanTime || null, status, isLate, replacedId, chargeReplaced, rate, rule ? rule.id : null, notes, req.user?.username || null]
     );
+    if (replacedId && chargeReplaced === 1) {
+      const startDay = parseInt(settings.payroll_period_start_day, 10) || 29;
+      const endDay = parseInt(settings.payroll_period_end_day, 10) || 28;
+      const period = getPeriodForDate(date, startDay, endDay);
+      const rules = await getPenaltyRules();
+      await syncEmployeePeriod(replacedId, period, settings, rules);
+    }
     const created = await query.get('SELECT * FROM attendance_backups WHERE id = ?', [result.id]);
     res.status(201).json({
       success: true,
@@ -214,9 +226,17 @@ exports.createBackup = async (req, res) => {
 exports.deleteBackup = async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
-    const existing = await query.get('SELECT id FROM attendance_backups WHERE id = ?', [id]);
+    const existing = await query.get('SELECT id, replaced_employee_id, date, charge_replaced FROM attendance_backups WHERE id = ?', [id]);
     if (!existing) return res.status(404).json({ success: false, message: 'Data backup tidak ditemukan.' });
     await query.run('DELETE FROM attendance_backups WHERE id = ?', [id]);
+    if (existing.replaced_employee_id && existing.charge_replaced) {
+      const settings = await getSettings();
+      const startDay = parseInt(settings.payroll_period_start_day, 10) || 29;
+      const endDay = parseInt(settings.payroll_period_end_day, 10) || 28;
+      const period = getPeriodForDate(existing.date, startDay, endDay);
+      const rules = await getPenaltyRules();
+      await syncEmployeePeriod(existing.replaced_employee_id, period, settings, rules);
+    }
     res.json({ success: true, message: 'Data backup dihapus.' });
   } catch (err) {
     console.error('API Error (attendance deleteBackup):', err);
@@ -365,6 +385,8 @@ exports.getMonthlySummary = async (req, res) => {
              (SELECT COUNT(*) FROM attendance_backups ab WHERE ab.employee_id = e.id AND ab.date BETWEEN '${startDate}' AND '${endDate}' AND ab.status IN ('Hadir', 'Telat')) AS backup_count,
              (SELECT COALESCE(SUM(ab.rate_amount), 0) FROM attendance_backups ab WHERE ab.employee_id = e.id AND ab.date BETWEEN '${startDate}' AND '${endDate}' AND ab.status IN ('Hadir', 'Telat')) AS backup_amount,
              (SELECT COUNT(*) FROM attendance_backups ab WHERE ab.replaced_employee_id = e.id AND ab.date BETWEEN '${startDate}' AND '${endDate}') AS replaced_count,
+             (SELECT COUNT(*) FROM attendance_backups ab WHERE ab.replaced_employee_id = e.id AND ab.date BETWEEN '${startDate}' AND '${endDate}' AND ab.status IN ('Hadir', 'Telat') AND COALESCE(ab.charge_replaced, 0) = 1) AS replaced_charged_count,
+             (SELECT COALESCE(SUM(ab.rate_amount), 0) FROM attendance_backups ab WHERE ab.replaced_employee_id = e.id AND ab.date BETWEEN '${startDate}' AND '${endDate}' AND ab.status IN ('Hadir', 'Telat') AND COALESCE(ab.charge_replaced, 0) = 1) AS deduction_backup,
              (SELECT COUNT(DISTINCT ab.date) FROM attendance_backups ab WHERE ab.employee_id = e.id AND ab.date BETWEEN '${startDate}' AND '${endDate}' AND ab.status IN ('Hadir', 'Telat')
                AND NOT EXISTS (SELECT 1 FROM daily_attendance dd WHERE dd.employee_id = e.id AND dd.date = ab.date AND dd.status IN ('Hadir', 'Telat', 'Cuti'))) AS backup_extra_days,
              a.id AS record_id, a.days_absent, a.late_count AS rec_late_count,

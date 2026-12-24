@@ -50,6 +50,7 @@ function calcTHP(entry) {
     (entry.deduction_kasbon || 0) +
     (entry.deduction_loan || 0) +
     (entry.deduction_absent || 0) +
+    (entry.deduction_backup || 0) +
     (entry.deduction_late || 0) +
     (entry.deduction_fake_money || 0) +
     (entry.bpjs_kes_emp || 0) +

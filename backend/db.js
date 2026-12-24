@@ -621,6 +621,7 @@ async function initDb() {
           status TEXT NOT NULL DEFAULT 'Hadir',
           is_late INTEGER DEFAULT 0,
           replaced_employee_id INTEGER REFERENCES employees(id),
+          charge_replaced INTEGER NOT NULL DEFAULT 0,
           rate_amount REAL NOT NULL DEFAULT 0,
           rate_rule_id INTEGER,
           notes TEXT,
@@ -1134,6 +1135,8 @@ async function initDb() {
       'ALTER TABLE payroll_entries ADD COLUMN pph21_deduction REAL DEFAULT 0',
       'ALTER TABLE payroll_entries ADD COLUMN bonus_backup REAL DEFAULT 0',
       'ALTER TABLE payroll_entries ADD COLUMN backup_shift_count INTEGER DEFAULT 0',
+      'ALTER TABLE payroll_entries ADD COLUMN deduction_backup REAL DEFAULT 0',
+      'ALTER TABLE attendance_backups ADD COLUMN charge_replaced INTEGER DEFAULT 0',
     ];
     for (const stmt of sunfishAlterColumns) {
       await query.run(stmt).catch(() => {});

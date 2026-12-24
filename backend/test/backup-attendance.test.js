@@ -187,4 +187,57 @@ describe('Backup Attendance & Configurable Backup Rate Rules', () => {
     assert.equal(sess.branch_id, bandungBranchId);
     assert.equal(sess.replaced_name, 'Partner Bandung A');
   });
+
+  it('Skema A: charge_replaced=1 deducts backup rate from replaced employee and avoids double absent deduction', async () => {
+    const absEmp = await api.post('/api/staff').send({
+      name: 'Karyawan Diganti Cimahi',
+      employee_type: 'Frontliner',
+      position: 'Kasir',
+      branch_id: cimahiBranchId,
+      salary: 2500000,
+    });
+    assert.equal(absEmp.status, 200);
+    const absEmpId = absEmp.body.employeeId;
+
+    // Mark replaced employee as Tidak Hadir on 2026-07-12 (would normally deduct 100k = 2.5M / 25)
+    const absentRes = await api.put(`/api/attendance/daily/${absEmpId}/2026-07-12`).send({
+      shift: 'Pagi',
+      status: 'Tidak Hadir',
+    });
+    assert.equal(absentRes.status, 200);
+
+    // Backup with charge_replaced=true at Cimahi (70k)
+    const bkpRes = await api.post('/api/attendance/backup').send({
+      employee_id: regEmpId,
+      date: '2026-07-12',
+      shift: 'Pagi',
+      branch_id: cimahiBranchId,
+      check_in_time: '06:25',
+      replaced_employee_id: absEmpId,
+      charge_replaced: true,
+    });
+    assert.equal(bkpRes.status, 201);
+    assert.equal(bkpRes.body.data.charge_replaced, 1);
+    const expectedRate = bkpRes.body.data.rate_amount;
+    assert.equal(expectedRate, 85000);
+
+    // Monthly summary: deduction_backup = 85000, deduction_absent = 0 (Skema A avoids double deduction)
+    const summary = await api.get('/api/attendance/monthly?period=2026-07');
+    assert.equal(summary.status, 200);
+    const target = summary.body.data.find((r) => r.id === absEmpId);
+    assert.ok(target);
+    assert.equal(target.deduction_backup, expectedRate);
+    assert.equal(target.deduction_absent, 0);
+
+    // Generate payroll for 2026-07: deduction_backup = 85000, deduction_absent = 0
+    const gen = await api.post('/api/payroll/periods/2026-07/generate').send({});
+    assert.equal(gen.status, 200);
+    const entriesRes = await api.get('/api/payroll/periods/2026-07/entries');
+    assert.equal(entriesRes.status, 200);
+    const entry = entriesRes.body.data.find((e) => e.employee_id === absEmpId);
+    assert.ok(entry);
+    assert.equal(entry.deduction_backup, expectedRate);
+    assert.equal(entry.deduction_absent, 0);
+    assert.equal(entry.take_home_pay, 2500000 - expectedRate);
+  });
 });

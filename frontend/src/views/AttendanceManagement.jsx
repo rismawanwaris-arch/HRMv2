@@ -200,6 +200,7 @@ function InputHarian({ branches }) {
       shift: 'Siang',
       check_in_time: '',
       replaced_employee_id: '',
+      charge_replaced: false,
       notes: '',
     });
     setShowBackupModal(true);
@@ -222,6 +223,7 @@ function InputHarian({ branches }) {
         branch_id: Number(backupForm.branch_id),
         check_in_time: backupForm.check_in_time || '',
         replaced_employee_id: backupForm.replaced_employee_id ? Number(backupForm.replaced_employee_id) : null,
+        charge_replaced: backupForm.replaced_employee_id ? Boolean(backupForm.charge_replaced) : false,
         notes: backupForm.notes || '',
       });
       if (res.success) {
@@ -664,6 +666,11 @@ function InputHarian({ branches }) {
                           {b.replaced_name ? (
                             <div>
                               <span style={{ fontWeight: 600 }}>{b.replaced_name}</span>
+                              {Boolean(b.charge_replaced) && (
+                                <span style={{ marginLeft: '6px', background: 'rgba(249,115,22,0.14)', color: '#f97316', padding: '1px 6px', borderRadius: '6px', fontSize: '10px', fontWeight: 700 }}>
+                                  Potong Ybs
+                                </span>
+                              )}
                               {b.replaced_status === 'Belum Absen' && (
                                 <div style={{ fontSize: '10.5px', color: '#f59e0b', fontWeight: 700 }}>
                                   ⚠ Belum ada status (isi Izin/Sakit/Libur/Tdk Hadir)
@@ -737,12 +744,38 @@ function InputHarian({ branches }) {
               </div>
               <div>
                 <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '4px' }}>Menggantikan Karyawan (Opsional)</label>
-                <select style={{ ...inputS, width: '100%' }} value={backupForm.replaced_employee_id} onChange={e => setBackupForm(p => ({ ...p, replaced_employee_id: e.target.value }))}>
+                <select
+                  style={{ ...inputS, width: '100%' }}
+                  value={backupForm.replaced_employee_id}
+                  onChange={e => {
+                    const nextId = e.target.value;
+                    const targetRow = rows.find(r => String(r.id) === String(nextId));
+                    const targetStatus = edits[Number(nextId)]?.status || targetRow?.status || '';
+                    const autoCharge = Boolean(nextId) && !['Libur', 'Cuti', 'Sakit'].includes(targetStatus);
+                    setBackupForm(p => ({ ...p, replaced_employee_id: nextId, charge_replaced: autoCharge }));
+                  }}
+                >
                   <option value="">— Tidak spesifik / Kosongkan —</option>
                   {replacedCandidates.map(s => (
                     <option key={s.id} value={s.id}>{s.name} ({s.position || s.employee_type})</option>
                   ))}
                 </select>
+                {backupForm.replaced_employee_id && (
+                  <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', marginTop: '8px', padding: '8px 10px', borderRadius: '8px', background: 'rgba(249,115,22,0.08)', border: '1px solid rgba(249,115,22,0.22)', cursor: 'pointer', fontSize: '12px' }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(backupForm.charge_replaced)}
+                      onChange={e => setBackupForm(p => ({ ...p, charge_replaced: e.target.checked }))}
+                      style={{ marginTop: '2px' }}
+                    />
+                    <div>
+                      <div style={{ fontWeight: 700, color: '#f97316' }}>Potong gaji karyawan yang digantikan (Skema A)</div>
+                      <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                        Otomatis nonaktif untuk Libur/Cuti/Sakit. Jika dicentang &amp; status Tidak Hadir, potongan absen harian tidak dihitung ganda.
+                      </div>
+                    </div>
+                  </label>
+                )}
               </div>
               <div>
                 <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '4px' }}>Catatan</label>
@@ -932,6 +965,11 @@ function DetailModal({ emp, period, onClose }) {
   ];
 
   const byDate = Object.fromEntries(details.map(d => [d.date, d]));
+  const backupsByDate = {};
+  for (const b of backups) {
+    if (!backupsByDate[b.date]) backupsByDate[b.date] = [];
+    backupsByDate[b.date].push(b);
+  }
   const calendarDates = periodRange ? buildPeriodDates(periodRange.startDate, periodRange.endDate) : [];
   const firstDayOffset = calendarDates.length > 0
     ? (new Date(calendarDates[0] + 'T00:00:00').getDay() + 6) % 7 // Monday-first (0..6)
@@ -1124,44 +1162,75 @@ function DetailModal({ emp, period, onClose }) {
                 ))}
                 {calendarDates.map(dateStr => {
                   const rec = byDate[dateStr];
+                  const dayBackups = backupsByDate[dateStr] || [];
+                  const hasBackup = dayBackups.length > 0;
+                  const isLiburOrEmpty = !rec || rec.status === 'Libur';
+                  const backupOnly = hasBackup && isLiburOrEmpty;
+
                   const dObj = new Date(dateStr + 'T00:00:00');
                   const dayNum = dObj.getDate();
                   const monthShort = MONTHS_SHORT_ID[dObj.getMonth()];
-                  const isFullday = rec?.shift === 'Fullday' && ['Hadir', 'Telat'].includes(rec?.status);
-                  const badgeColor = !rec
-                    ? 'var(--text-muted)'
-                    : isFullday
-                      ? '#ec4899'
-                      : (STATUS_COLORS[rec.status]?.color || '#6b7280');
-                  const badgeBg = !rec
-                    ? 'var(--bg-input)'
-                    : isFullday
-                      ? 'rgba(236,72,153,0.12)'
-                      : (STATUS_COLORS[rec.status]?.bg || 'var(--bg-input)');
+                  const isFullday = !backupOnly && rec?.shift === 'Fullday' && ['Hadir', 'Telat'].includes(rec?.status);
+                  const badgeColor = backupOnly
+                    ? '#3b82f6'
+                    : !rec
+                      ? 'var(--text-muted)'
+                      : isFullday
+                        ? '#ec4899'
+                        : (STATUS_COLORS[rec.status]?.color || '#6b7280');
+                  const badgeBg = backupOnly
+                    ? 'rgba(59,130,246,0.12)'
+                    : !rec
+                      ? 'var(--bg-input)'
+                      : isFullday
+                        ? 'rgba(236,72,153,0.12)'
+                        : (STATUS_COLORS[rec.status]?.bg || 'var(--bg-input)');
+                  const backupTip = dayBackups.map(b => `Backup ${b.branch_name} (${b.shift}${b.check_in_time ? ` ${b.check_in_time}` : ''})`).join('; ');
+                  const cellTip = backupOnly
+                    ? `${dateStr}: ${backupTip}`
+                    : rec
+                      ? `${dateStr}: ${rec.shift || ''} · ${rec.status}${rec.check_in_time ? ` (${rec.check_in_time})` : ''}${hasBackup ? ` + ${backupTip}` : ''}`
+                      : `${dateStr}: Belum ada catatan`;
+                  const statusLabel = backupOnly
+                    ? 'Backup'
+                    : rec
+                      ? `${isFullday ? 'Fullday' : rec.status}${hasBackup ? ' + Backup' : ''}`
+                      : '—';
+                  const timeLabel = backupOnly
+                    ? (dayBackups[0]?.check_in_time || dayBackups[0]?.shift || '')
+                    : (rec?.check_in_time || '');
+
                   return (
                     <div
                       key={dateStr}
-                      title={rec ? `${dateStr}: ${rec.shift || ''} · ${rec.status}${rec.check_in_time ? ` (${rec.check_in_time})` : ''}` : `${dateStr}: Belum ada catatan`}
+                      title={cellTip}
                       style={{
                         minHeight: '64px', borderRadius: '10px', padding: '6px 7px',
                         background: badgeBg,
-                        border: `1px solid ${rec ? `${badgeColor}40` : 'var(--border-color)'}`,
+                        border: `1px solid ${(rec || backupOnly) ? `${badgeColor}40` : 'var(--border-color)'}`,
                         display: 'flex', flexDirection: 'column', justifyContent: 'space-between',
                       }}
                     >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '2px' }}>
                         <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
                           {dayNum} {dayNum === 1 || dateStr === calendarDates[0] ? monthShort : ''}
                         </span>
-                        {isFullday && (
-                          <span style={{ fontSize: '9px', fontWeight: 800, color: '#ec4899' }}>2×</span>
-                        )}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '3px' }}>
+                          {isFullday && (
+                            <span style={{ fontSize: '9px', fontWeight: 800, color: '#ec4899' }}>2×</span>
+                          )}
+                          {!backupOnly && hasBackup && (
+                            <span style={{ fontSize: '8.5px', fontWeight: 800, color: '#3b82f6', background: 'rgba(59,130,246,0.16)', padding: '0 4px', borderRadius: '4px' }}>
+                              +Bck
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <div style={{ fontSize: '10px', fontWeight: 700, color: badgeColor, lineHeight: 1.2 }}>
-                        {rec ? (isFullday ? 'Fullday' : rec.status) : '—'}
+                        {statusLabel}
                       </div>
                       <div style={{ fontSize: '10px', color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
-                        {rec?.check_in_time || ''}
+                        {timeLabel}
                       </div>
                     </div>
                   );
@@ -1498,6 +1567,7 @@ function RekapBulanan({ branches }) {
                   <th style={{ textAlign: 'center', color: '#10b981' }}>Efektif</th>
                   <th style={{ textAlign: 'center', color: '#3b82f6' }}>Backup</th>
                   <th style={{ textAlign: 'right', color: '#f59e0b' }}>Pot. Absen</th>
+                  <th style={{ textAlign: 'right', color: '#f97316' }}>Pot. Dibackup</th>
                   <th style={{ textAlign: 'right', color: '#ef4444' }}>ASBEN</th>
                   <th style={{ textAlign: 'right' }}>Kasbon (Rp)</th>
                   <th style={{ textAlign: 'right' }}>Uang Palsu (Rp)</th>
@@ -1566,6 +1636,9 @@ function RekapBulanan({ branches }) {
                       </td>
                       <td style={{ textAlign: 'right', color: '#f59e0b', fontWeight: 600 }}>
                         {emp.deduction_absent != null ? `Rp ${fmt(emp.deduction_absent)}` : '—'}
+                      </td>
+                      <td style={{ textAlign: 'right', color: '#f97316', fontWeight: emp.deduction_backup > 0 ? 700 : 400 }}>
+                        {emp.deduction_backup > 0 ? `Rp ${fmt(emp.deduction_backup)}` : 'Rp 0'}
                       </td>
                       <td style={{ textAlign: 'right', color: '#ef4444', fontWeight: 600 }}>
                         {emp.asben_contribution != null ? `Rp ${fmt(emp.asben_contribution)}` : '—'}
