@@ -612,7 +612,9 @@ function InputHarian({ branches }) {
                         <td>
                           <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{b.employee_name}</div>
                           <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                            Backup dari <strong>{b.home_branch_name || '—'}</strong>
+                            {b.home_branch_id && Number(b.home_branch_id) === Number(b.branch_id)
+                              ? <span style={{ color: '#8b5cf6', fontWeight: 600 }}>Backup Partner ({b.home_branch_name || 'Cabang Sama'})</span>
+                              : <>Backup dari <strong>{b.home_branch_name || '—'}</strong></>}
                           </div>
                         </td>
                         <td>

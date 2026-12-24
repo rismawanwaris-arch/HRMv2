@@ -139,4 +139,52 @@ describe('Backup Attendance & Configurable Backup Rate Rules', () => {
     assert.equal(bkpOverride.status, 201);
     assert.equal(bkpOverride.body.data.rate_amount, 85000);
   });
+
+  it('allows same-branch partner backup on a different shift and rejects duplicate same-shift backup', async () => {
+    const partnerRes = await api.post('/api/staff').send({
+      name: 'Partner Bandung A',
+      branch_id: bandungBranchId,
+      position: 'Frontliner',
+      employee_type: 'Frontliner',
+      salary: 2500000,
+    });
+    const partnerId = partnerRes.body.employeeId;
+
+    // regEmpId works Pagi at Bandung A, then backups partner on Siang at Bandung A
+    await api.put(`/api/attendance/daily/${regEmpId}/2026-07-10`).send({
+      shift: 'Pagi',
+      check_in_time: '06:20',
+    });
+
+    // Same shift (Pagi) should be rejected
+    const sameShift = await api.post('/api/attendance/backup').send({
+      employee_id: regEmpId,
+      date: '2026-07-10',
+      shift: 'Pagi',
+      branch_id: bandungBranchId,
+      check_in_time: '06:25',
+      replaced_employee_id: partnerId,
+    });
+    assert.equal(sameShift.status, 409);
+
+    // Different shift (Siang) at the same branch succeeds
+    const partnerBackup = await api.post('/api/attendance/backup').send({
+      employee_id: regEmpId,
+      date: '2026-07-10',
+      shift: 'Siang',
+      branch_id: bandungBranchId,
+      check_in_time: '14:20',
+      replaced_employee_id: partnerId,
+      notes: 'Backup partner satu konter',
+    });
+    assert.equal(partnerBackup.status, 201);
+    assert.equal(partnerBackup.body.data.rate_amount, 100000);
+
+    const daily = await api.get('/api/attendance/daily?date=2026-07-10');
+    const sess = daily.body.backup_sessions.find((s) => s.id === partnerBackup.body.data.id);
+    assert.ok(sess);
+    assert.equal(sess.home_branch_id, bandungBranchId);
+    assert.equal(sess.branch_id, bandungBranchId);
+    assert.equal(sess.replaced_name, 'Partner Bandung A');
+  });
 });

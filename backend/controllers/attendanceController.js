@@ -60,7 +60,7 @@ exports.getByDate = async (req, res) => {
     let backupSql = `
       SELECT ab.id, ab.employee_id, ab.date, ab.shift, ab.branch_id, ab.check_in_time, ab.status, ab.is_late,
              ab.replaced_employee_id, ab.rate_amount, ab.notes,
-             e.name AS employee_name, e.position, e.employee_type,
+             e.name AS employee_name, e.position, e.employee_type, e.branch_id AS home_branch_id,
              hb.name AS home_branch_name, hb.city AS home_branch_city,
              tb.name AS branch_name, tb.city AS branch_city,
              re.name AS replaced_name,
@@ -145,8 +145,17 @@ exports.createBackup = async (req, res) => {
 
     const branch = await query.get("SELECT id, name, city FROM branches WHERE id = ? AND status = 'Active'", [branchId]);
     if (!branch) return res.status(404).json({ success: false, message: 'Cabang tujuan tidak ditemukan atau tidak aktif.' });
-    if (emp.branch_id && Number(emp.branch_id) === branchId) {
-      return res.status(400).json({ success: false, message: 'Cabang tujuan sama dengan cabang asal karyawan. Gunakan Input Harian biasa.' });
+
+    // Prevent backing up on the exact same shift already worked in daily_attendance on that date
+    const ownSameDay = await query.get(
+      "SELECT shift, status FROM daily_attendance WHERE employee_id = ? AND date = ? AND status IN ('Hadir', 'Telat')",
+      [employeeId, date]
+    );
+    if (ownSameDay && (ownSameDay.shift === shift || ownSameDay.shift === 'Fullday')) {
+      return res.status(409).json({
+        success: false,
+        message: `${emp.name} sudah tercatat masuk pada shift ${ownSameDay.shift} tanggal ${date}. Pilih shift lain untuk backup.`,
+      });
     }
 
     if (replacedId) {
