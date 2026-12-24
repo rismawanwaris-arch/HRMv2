@@ -457,22 +457,24 @@ exports.promoteFromCandidate = async (req, res) => {
       const { storeEmployeeDocumentFile } = require('./staffDocumentController');
       const fs = require('fs');
       const path = require('path');
-      const docTypeMap = {
-        cv: 'CV',
-        ktp: 'KTP',
-        kk: 'KK',
-        ijazah: 'Ijazah',
-        photo: 'Pas Foto',
-        pas_foto: 'Pas Foto',
-        sim: 'SIM',
-        skck: 'SKCK',
-        npwp: 'NPWP',
+      const mapDocCategory = (raw) => {
+        const dt = String(raw || '').toLowerCase();
+        if (dt.includes('cv') || dt.includes('resume')) return 'CV';
+        if (dt.includes('ktp')) return 'KTP';
+        if (dt.includes('kk') || dt.includes('keluarga')) return 'KK';
+        if (dt.includes('ijazah') || dt.includes('transkrip')) return 'Ijazah';
+        if (dt.includes('foto')) return 'Pas Foto';
+        if (dt.includes('skck')) return 'SKCK';
+        if (dt.includes('sim')) return 'SIM';
+        if (dt.includes('npwp')) return 'NPWP';
+        if (dt.includes('bpjs')) return 'BPJS';
+        return 'Lainnya';
       };
       for (const cd of candDocs) {
         if (!cd.file_path) continue;
         const absCandPath = path.isAbsolute(cd.file_path) ? cd.file_path : path.resolve(__dirname, '..', cd.file_path);
         if (!fs.existsSync(absCandPath)) continue;
-        const mappedCat = docTypeMap[String(cd.doc_type || '').toLowerCase()] || 'Lainnya';
+        const mappedCat = mapDocCategory(cd.doc_type);
         await storeEmployeeDocumentFile({
           employeeId: result.id,
           tempFilePath: absCandPath,
