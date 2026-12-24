@@ -1,4 +1,6 @@
 const { query } = require('../db');
+const { storeEmployeeDocumentFile } = require('./staffDocumentController');
+const fs = require('fs');
 
 const VALID_TYPES = ['Teguran Lisan', 'Teguran Tertulis', 'SP-1', 'SP-2', 'SP-3'];
 
@@ -6,10 +8,12 @@ exports.getAll = async (req, res) => {
   try {
     const { employee_id, status, type } = req.query;
     let sql = `
-      SELECT d.*, e.name AS employee_name, e.employee_type, b.name AS branch_name
+      SELECT d.*, e.name AS employee_name, e.employee_type, b.name AS branch_name,
+             ed.original_name AS document_name, ed.mime_type AS document_mime, ed.folder_name AS document_folder
       FROM discipline_records d
       JOIN employees e ON e.id = d.employee_id
       LEFT JOIN branches b ON b.id = e.branch_id
+      LEFT JOIN employee_documents ed ON ed.id = d.document_id
       WHERE 1=1
     `;
     const params = [];
@@ -34,33 +38,62 @@ function getTodayLocalDateStr() {
 }
 
 exports.create = async (req, res) => {
+  const tempPath = req.file?.path;
+  const cleanupTemp = () => {
+    try { if (tempPath && fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch {}
+  };
   try {
     const { employee_id, type, date, description, issued_by } = req.body;
     const cleanDesc = String(description || '').trim();
     if (!employee_id || !type || !date || !cleanDesc) {
+      cleanupTemp();
       return res.status(400).json({ success: false, message: 'Karyawan, tipe, tanggal, dan keterangan wajib diisi.' });
     }
     if (!VALID_TYPES.includes(type)) {
+      cleanupTemp();
       return res.status(400).json({ success: false, message: 'Tipe sanksi tidak valid.' });
     }
-    const emp = await query.get('SELECT id FROM employees WHERE id = ? AND status = ?', [parseInt(employee_id, 10), 'Active']);
+    const empId = parseInt(employee_id, 10);
+    const emp = await query.get('SELECT id FROM employees WHERE id = ? AND status = ?', [empId, 'Active']);
     if (!emp) {
+      cleanupTemp();
       return res.status(400).json({ success: false, message: 'Karyawan tidak ditemukan atau tidak aktif.' });
     }
+
+    let documentId = null;
+    if (req.file) {
+      const storedDoc = await storeEmployeeDocumentFile({
+        employeeId: empId,
+        tempFilePath: tempPath,
+        originalName: req.file.originalname,
+        fileSize: req.file.size,
+        category: 'SP / Pelanggaran',
+        notes: `${type} (${date})`,
+        uploadedBy: req.user?.username || null,
+      });
+      documentId = storedDoc.id;
+    }
+
     const result = await query.run(
-      `INSERT INTO discipline_records (employee_id, type, date, description, issued_by, status)
-       VALUES (?, ?, ?, ?, ?, 'Aktif')`,
-      [parseInt(employee_id, 10), type, date, cleanDesc, (issued_by || '').trim()]
+      `INSERT INTO discipline_records (employee_id, type, date, description, issued_by, document_id, status)
+       VALUES (?, ?, ?, ?, ?, ?, 'Aktif')`,
+      [empId, type, date, cleanDesc, (issued_by || '').trim(), documentId]
     );
     const row = await query.get(
-      `SELECT d.*, e.name AS employee_name, e.employee_type, b.name AS branch_name
+      `SELECT d.*, e.name AS employee_name, e.employee_type, b.name AS branch_name,
+              ed.original_name AS document_name, ed.mime_type AS document_mime, ed.folder_name AS document_folder
        FROM discipline_records d
        JOIN employees e ON e.id = d.employee_id
        LEFT JOIN branches b ON b.id = e.branch_id
+       LEFT JOIN employee_documents ed ON ed.id = d.document_id
        WHERE d.id = ?`, [result.id]
     );
     res.json({ success: true, data: row, message: 'Catatan disiplin berhasil ditambahkan.' });
   } catch (err) {
+    cleanupTemp();
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({ success: false, message: err.message });
+    }
     console.error('API Error (discipline create):', err);
     res.status(500).json({ success: false, message: 'Server error menyimpan catatan disiplin.' });
   }

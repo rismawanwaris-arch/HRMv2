@@ -9,6 +9,7 @@ const EMPLOYEE_DOCS_ROOT = path.resolve(__dirname, '..', 'storage', 'employee_do
 const TEMP_UPLOAD_DIR = path.resolve(__dirname, '..', 'uploads', 'temp');
 
 const ALLOWED_CATEGORIES = [
+  'CV',
   'KTP',
   'KK',
   'Ijazah',
@@ -17,7 +18,11 @@ const ALLOWED_CATEGORIES = [
   'SKCK',
   'NPWP',
   'BPJS',
+  'Masa Percobaan',
   'Kontrak Kerja',
+  'SK Pengangkatan',
+  'SP / Pelanggaran',
+  'Surat Resign / Paklaring',
   'Lainnya',
 ];
 
@@ -149,6 +154,103 @@ exports.listDocuments = async (req, res) => {
   }
 };
 
+/**
+ * Shared helper to validate magic bytes and store a file into an employee's private folder.
+ * Used by Staff Document upload, Discipline attachment upload, and Candidate->Employee promotion.
+ */
+async function storeEmployeeDocumentFile({
+  employeeId,
+  tempFilePath,
+  originalName,
+  fileSize = 0,
+  category = 'Lainnya',
+  notes = null,
+  uploadedBy = null,
+  copyOnly = false,
+}) {
+  const emp = await query.get('SELECT id, name FROM employees WHERE id = ?', [employeeId]);
+  if (!emp) {
+    if (!copyOnly) safeUnlink(tempFilePath);
+    const err = new Error('Karyawan tidak ditemukan.');
+    err.statusCode = 404;
+    throw err;
+  }
+
+  const detectedMime = detectMagicMime(tempFilePath);
+  if (!detectedMime || !MIME_TO_EXT[detectedMime]) {
+    if (!copyOnly) safeUnlink(tempFilePath);
+    const err = new Error('Isi file tidak valid atau terdeteksi bukan gambar (JPG/PNG/WEBP) atau PDF asli.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const safeCategory = ALLOWED_CATEGORIES.includes(category) ? category : 'Lainnya';
+  const cleanNotes = notes ? String(notes).trim().slice(0, 255) : null;
+
+  const existingDoc = await query.get(
+    'SELECT folder_name FROM employee_documents WHERE employee_id = ? ORDER BY id ASC LIMIT 1',
+    [employeeId]
+  );
+  const safeEmpSlug = sanitizeFilenameFragment(emp.name, 40) || 'karyawan';
+  const folderName = existingDoc?.folder_name || `${emp.id}_${safeEmpSlug}`;
+  const empDir = resolveInsideRoot(folderName);
+  if (!empDir) {
+    if (!copyOnly) safeUnlink(tempFilePath);
+    const err = new Error('Nama folder tidak valid.');
+    err.statusCode = 400;
+    throw err;
+  }
+  ensureDirSecure(EMPLOYEE_DOCS_ROOT);
+  ensureDirSecure(empDir);
+
+  const now = new Date();
+  const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+  const safeCat = sanitizeFilenameFragment(safeCategory, 20) || 'berkas';
+  const ext = MIME_TO_EXT[detectedMime];
+  const storedFilename = `${safeCat}_${ymd}_${crypto.randomBytes(6).toString('hex')}${ext}`;
+  const relativePath = path.join(folderName, storedFilename);
+  const finalPath = resolveInsideRoot(relativePath);
+  if (!finalPath) {
+    if (!copyOnly) safeUnlink(tempFilePath);
+    const err = new Error('Path file tidak valid.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  fs.copyFileSync(tempFilePath, finalPath);
+  fs.chmodSync(finalPath, 0o600);
+  if (!copyOnly) safeUnlink(tempFilePath);
+
+  const cleanOriginalName = path.basename(originalName || storedFilename).slice(0, 180);
+  const sizeBytes = fileSize || fs.statSync(finalPath).size || 0;
+  const result = await query.run(
+    `INSERT INTO employee_documents
+      (employee_id, category, original_name, stored_filename, folder_name, relative_path, mime_type, file_size, notes, uploaded_by)
+     VALUES (?,?,?,?,?,?,?,?,?,?)`,
+    [
+      employeeId,
+      safeCategory,
+      cleanOriginalName,
+      storedFilename,
+      folderName,
+      relativePath,
+      detectedMime,
+      sizeBytes,
+      cleanNotes,
+      uploadedBy,
+    ]
+  );
+
+  return query.get(
+    `SELECT id, employee_id, category, original_name, stored_filename, folder_name,
+            mime_type, file_size, notes, uploaded_by, created_at
+     FROM employee_documents WHERE id = ?`,
+    [result.id]
+  );
+}
+
+exports.storeEmployeeDocumentFile = storeEmployeeDocumentFile;
+
 exports.uploadDocument = async (req, res) => {
   const tempPath = req.file?.path;
   try {
@@ -161,84 +263,21 @@ exports.uploadDocument = async (req, res) => {
       return res.status(400).json({ success: false, message: 'File berkas wajib dipilih.' });
     }
 
-    const emp = await query.get('SELECT id, name FROM employees WHERE id = ?', [employeeId]);
-    if (!emp) {
-      safeUnlink(tempPath);
-      return res.status(404).json({ success: false, message: 'Karyawan tidak ditemukan.' });
-    }
-
-    const detectedMime = detectMagicMime(tempPath);
-    if (!detectedMime || !MIME_TO_EXT[detectedMime]) {
-      safeUnlink(tempPath);
-      return res.status(400).json({
-        success: false,
-        message: 'Isi file tidak valid atau terdeteksi bukan gambar (JPG/PNG/WEBP) atau PDF asli.',
-      });
-    }
-
-    const rawCategory = String(req.body?.category || 'Lainnya').trim();
-    const category = ALLOWED_CATEGORIES.includes(rawCategory) ? rawCategory : 'Lainnya';
-    const notes = String(req.body?.notes || '').trim().slice(0, 255) || null;
-
-    // Reuse existing folder_name if employee already has documents so renaming employee never breaks paths
-    const existingDoc = await query.get(
-      'SELECT folder_name FROM employee_documents WHERE employee_id = ? ORDER BY id ASC LIMIT 1',
-      [employeeId]
-    );
-    const safeEmpSlug = sanitizeFilenameFragment(emp.name, 40) || 'karyawan';
-    const folderName = existingDoc?.folder_name || `${emp.id}_${safeEmpSlug}`;
-    const empDir = resolveInsideRoot(folderName);
-    if (!empDir) {
-      safeUnlink(tempPath);
-      return res.status(400).json({ success: false, message: 'Nama folder tidak valid.' });
-    }
-    ensureDirSecure(EMPLOYEE_DOCS_ROOT);
-    ensureDirSecure(empDir);
-
-    const now = new Date();
-    const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
-    const safeCat = sanitizeFilenameFragment(category, 20) || 'berkas';
-    const ext = MIME_TO_EXT[detectedMime];
-    const storedFilename = `${safeCat}_${ymd}_${crypto.randomBytes(6).toString('hex')}${ext}`;
-    const relativePath = path.join(folderName, storedFilename);
-    const finalPath = resolveInsideRoot(relativePath);
-    if (!finalPath) {
-      safeUnlink(tempPath);
-      return res.status(400).json({ success: false, message: 'Path file tidak valid.' });
-    }
-
-    fs.copyFileSync(tempPath, finalPath);
-    fs.chmodSync(finalPath, 0o600);
-    safeUnlink(tempPath);
-
-    const cleanOriginalName = path.basename(req.file.originalname || storedFilename).slice(0, 180);
-    const result = await query.run(
-      `INSERT INTO employee_documents
-        (employee_id, category, original_name, stored_filename, folder_name, relative_path, mime_type, file_size, notes, uploaded_by)
-       VALUES (?,?,?,?,?,?,?,?,?,?)`,
-      [
-        employeeId,
-        category,
-        cleanOriginalName,
-        storedFilename,
-        folderName,
-        relativePath,
-        detectedMime,
-        req.file.size || 0,
-        notes,
-        req.user?.username || null,
-      ]
-    );
-
-    const created = await query.get(
-      `SELECT id, employee_id, category, original_name, stored_filename, folder_name,
-              mime_type, file_size, notes, uploaded_by, created_at
-       FROM employee_documents WHERE id = ?`,
-      [result.id]
-    );
-    res.status(201).json({ success: true, data: created, message: `Berkas ${category} berhasil diunggah.` });
+    const created = await storeEmployeeDocumentFile({
+      employeeId,
+      tempFilePath: tempPath,
+      originalName: req.file.originalname,
+      fileSize: req.file.size,
+      category: String(req.body?.category || 'Lainnya').trim(),
+      notes: req.body?.notes || null,
+      uploadedBy: req.user?.username || null,
+    });
+    res.status(201).json({ success: true, data: created, message: `Berkas ${created.category} berhasil diunggah.` });
   } catch (err) {
     safeUnlink(tempPath);
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({ success: false, message: err.message });
+    }
     console.error('API Error (uploadDocument):', err);
     res.status(500).json({ success: false, message: 'Server error.' });
   }

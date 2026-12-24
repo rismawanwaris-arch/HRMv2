@@ -98,4 +98,30 @@ describe('Hardened Employee Documents Storage & Security', () => {
     assert.equal(delRes.status, 200);
     assert.equal(fs.existsSync(diskPath), false);
   });
+
+  it('stores discipline attachment into the same employee folder and links it to both discipline & staff documents', async () => {
+    const validPng = Buffer.from(
+      '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
+      'hex'
+    );
+    const discRes = await api
+      .post('/api/discipline')
+      .field('employee_id', String(empId))
+      .field('type', 'SP-1')
+      .field('date', '2026-12-24')
+      .field('description', 'Terlambat berturut-turut')
+      .field('issued_by', 'HRD')
+      .attach('file', validPng, { filename: 'sp1_adi.png', contentType: 'image/png' });
+
+    assert.equal(discRes.status, 200);
+    assert.ok(discRes.body.data.document_id);
+    assert.equal(discRes.body.data.document_folder, `${empId}_Adi_Mulyadi`);
+
+    const docsRes = await api.get(`/api/staff/${empId}/documents`);
+    assert.equal(docsRes.status, 200);
+    const spDoc = docsRes.body.data.find((d) => d.id === discRes.body.data.document_id);
+    assert.ok(spDoc);
+    assert.equal(spDoc.category, 'SP / Pelanggaran');
+    assert.equal(spDoc.folder_name, `${empId}_Adi_Mulyadi`);
+  });
 });

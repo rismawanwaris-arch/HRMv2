@@ -92,6 +92,7 @@ const settingsController = require('./controllers/settingsController');
 app.get('/api/dropdown-options', authenticateToken, requireRole(...STAFF), settingsController.getDropdownOptions);
 app.use('/api/settings',   authenticateToken, auditLog, requireMenu('settings', 'dropdown_settings'), require('./routes/settingsRoutes'));
 app.use('/api/staff',      authenticateToken, auditLog, requireMenu('karyawan'),       require('./routes/staffRoutes'));
+app.use('/api/external-assessments', authenticateToken, auditLog, requireMenu('rekrutmen'), require('./routes/externalAssessmentRoutes'));
 app.use('/api/attendance', authenticateToken, auditLog, requireMenu('absensi'),        require('./routes/attendanceRoutes'));
 app.use('/api/payroll',    authenticateToken, auditLog, requireMenu('payroll'),        require('./routes/payrollRoutes'));
 app.use('/api/financial',  authenticateToken, auditLog, requireMenu('laporan'),        require('./routes/financialRoutes'));

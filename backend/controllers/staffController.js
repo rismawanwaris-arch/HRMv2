@@ -451,6 +451,44 @@ exports.promoteFromCandidate = async (req, res) => {
       `INSERT INTO employees (${columns}, ${extraCols}) VALUES (${placeholders}, ${extraPlaceholders})`,
       [...values, candidateId]
     );
+    // Migrate candidate documents (CV, KTP, Ijazah, etc.) into the employee's unified private folder
+    try {
+      const candDocs = await query.all('SELECT * FROM candidate_documents WHERE candidate_id = ?', [candidateId]);
+      const { storeEmployeeDocumentFile } = require('./staffDocumentController');
+      const fs = require('fs');
+      const path = require('path');
+      const docTypeMap = {
+        cv: 'CV',
+        ktp: 'KTP',
+        kk: 'KK',
+        ijazah: 'Ijazah',
+        photo: 'Pas Foto',
+        pas_foto: 'Pas Foto',
+        sim: 'SIM',
+        skck: 'SKCK',
+        npwp: 'NPWP',
+      };
+      for (const cd of candDocs) {
+        if (!cd.file_path) continue;
+        const absCandPath = path.isAbsolute(cd.file_path) ? cd.file_path : path.resolve(__dirname, '..', cd.file_path);
+        if (!fs.existsSync(absCandPath)) continue;
+        const mappedCat = docTypeMap[String(cd.doc_type || '').toLowerCase()] || 'Lainnya';
+        await storeEmployeeDocumentFile({
+          employeeId: result.id,
+          tempFilePath: absCandPath,
+          originalName: cd.original_name || cd.file_name,
+          fileSize: cd.file_size || 0,
+          category: mappedCat,
+          notes: `Migrasi otomatis dari rekrutmen (${cd.doc_type})`,
+          uploadedBy: req.user?.username || 'system',
+          copyOnly: true,
+        }).catch(() => {});
+      }
+    } catch {}
+    await query.run(
+      'UPDATE external_assessments SET employee_id = ?, updated_at = CURRENT_TIMESTAMP WHERE candidate_id = ? AND employee_id IS NULL',
+      [result.id, candidateId]
+    ).catch(() => {});
     res.json({ success: true, message: `Karyawan "${candidate.name}" berhasil dipromosikan.`, employeeId: result.id });
   } catch (error) {
     if (error.message && /UNIQUE constraint failed.*employees\.nik_bidx/.test(error.message)) {

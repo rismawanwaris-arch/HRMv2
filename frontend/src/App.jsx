@@ -5,12 +5,9 @@ import HRDashboard from './views/HRDashboard';
 import CandidateList from './views/CandidateList';
 import EmployeeData from './views/EmployeeData';
 import CandidateDetail from './views/CandidateDetail';
-import CandidateTest from './views/CandidateTest';
-import QuestionBank from './views/QuestionBank';
-import TrainingQuestionBank from './views/TrainingQuestionBank';
-import TrainingTestPortal from './views/TrainingTestPortal';
 import BranchManagement from './views/BranchManagement';
 import StageManagement from './views/StageManagement';
+import ExternalAssessments from './views/ExternalAssessments';
 import EmployeeManagement from './views/EmployeeManagement';
 import ResignedEmployees from './views/ResignedEmployees';
 import AttendanceManagement from './views/AttendanceManagement';
@@ -66,22 +63,10 @@ class ErrorBoundary extends React.Component {
 }
 
 function App() {
-  const [view, setView] = useState(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (window.location.pathname === '/test' || params.has('code')) {
-      return 'test';
-    }
-    if (window.location.pathname === '/training-portal' || params.has('training_code')) {
-      return 'training-portal';
-    }
-    return 'dashboard';
-  });
+  const [view, setView] = useState('dashboard');
   const [selectedCandidateId, setSelectedCandidateId] = useState(null);
-  const recruitmentViews = ['recruitment-dashboard', 'upload-pelamar', 'candidates', 'questions', 'training-questions', 'pipeline-settings', 'test', 'training-portal'];
-  const [isRekrutmenOpen, setIsRekrutmenOpen] = useState(() => {
-    const params = new URLSearchParams(window.location.search);
-    return window.location.pathname === '/test' || window.location.pathname === '/training-portal' || params.has('code') || params.has('training_code');
-  });
+  const recruitmentViews = ['recruitment-dashboard', 'upload-pelamar', 'candidates', 'external-assessments', 'pipeline-settings'];
+  const [isRekrutmenOpen, setIsRekrutmenOpen] = useState(false);
   const laporanViews = ['laporan-konter', 'laporan-gudang', 'laporan-konsolidasi'];
   const [isLaporanOpen, setIsLaporanOpen] = useState(() => {
     return window.location.pathname.includes('laporan');
@@ -437,10 +422,8 @@ function App() {
         return canAccess.laporan ? <LaporanKonsolidasi setView={navigate} /> : <Denied />;
       case 'pipeline-settings':
         return canAccess.rekrutmen ? <StageManagement /> : <Denied />;
-      case 'questions':
-        return canAccess.rekrutmen ? <QuestionBank currentRole={currentRole} /> : <Denied />;
-      case 'training-questions':
-        return canAccess.rekrutmen ? <TrainingQuestionBank currentRole={currentRole} /> : <Denied />;
+      case 'external-assessments':
+        return canAccess.rekrutmen ? <ExternalAssessments /> : <Denied />;
       case 'discipline':
         return canAccess.disiplin ? <Discipline /> : <Denied />;
       case 'leaves':
@@ -457,16 +440,6 @@ function App() {
         return <MasterDashboard setView={navigate} currentRole={currentRole} canAccess={canAccess} />;
     }
   };
-
-  // Dedicated full-screen Candidate Test Portal
-  if (view === 'test') {
-    return <CandidateTest onExit={() => setView('dashboard')} />;
-  }
-
-  // Dedicated full-screen Training Evaluation Portal
-  if (view === 'training-portal') {
-    return <TrainingTestPortal onExit={() => setView('dashboard')} />;
-  }
 
   // Login Check
   if (!isAuthenticated) {
@@ -786,20 +759,12 @@ function App() {
                       Pelamar Kerja
                     </li>
                     <li
-                      className={`sidebar-item ${view === 'questions' ? 'active' : ''}`}
-                      onClick={() => navigate('questions')}
+                      className={`sidebar-item ${view === 'external-assessments' ? 'active' : ''}`}
+                      onClick={() => navigate('external-assessments')}
                       style={{ fontSize: '13px', padding: '8px 10px' }}
                     >
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-                      Bank Soal Ujian
-                    </li>
-                    <li
-                      className={`sidebar-item ${view === 'training-questions' ? 'active' : ''}`}
-                      onClick={() => navigate('training-questions')}
-                      style={{ fontSize: '13px', padding: '8px 10px' }}
-                    >
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
-                      Bank Soal Training
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                      Penilaian Eksternal
                     </li>
                     <li
                       className={`sidebar-item ${view === 'pipeline-settings' ? 'active' : ''}`}
@@ -808,22 +773,6 @@ function App() {
                     >
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: '#8b5cf6' }}><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
                       Pengaturan Pipeline
-                    </li>
-                    <li
-                      className={`sidebar-item ${view === 'test' ? 'active' : ''}`}
-                      onClick={() => navigate('test')}
-                      style={{ fontSize: '13px', padding: '8px 10px' }}
-                    >
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                      Portal Ujian Kandidat
-                    </li>
-                    <li
-                      className={`sidebar-item ${view === 'training-portal' ? 'active' : ''}`}
-                      onClick={() => navigate('training-portal')}
-                      style={{ fontSize: '13px', padding: '8px 10px' }}
-                    >
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z"/><path d="M12 6v6l4 2"/></svg>
-                      Portal Ujian Training
                     </li>
                   </ul>
                 )}

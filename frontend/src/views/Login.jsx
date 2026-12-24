@@ -202,34 +202,6 @@ function Login({ onLogin, setView }) {
           </form>
         </div>
 
-        {/* Portal Links */}
-        <div style={{
-          background: 'var(--bg-secondary)',
-          padding: '22px 40px',
-          borderTop: '1px solid var(--border-color)'
-        }}>
-          <p style={{ margin: '0 0 14px', fontSize: '11px', color: 'var(--text-muted)', textAlign: 'center', textTransform: 'uppercase', letterSpacing: '1.2px', fontWeight: 700 }}>
-            Akses Portal Ujian Pelamar
-          </p>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <button
-              type="button"
-              onClick={() => setView('test')}
-              className="portal-link-btn"
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-secondary)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
-              Portal Ujian Kandidat
-            </button>
-            <button
-              type="button"
-              onClick={() => setView('training-portal')}
-              className="portal-link-btn"
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z"></path><path d="M12 6v6l4 2"></path></svg>
-              Portal Ujian Training
-            </button>
-          </div>
-        </div>
       </div>
     </div>
   );

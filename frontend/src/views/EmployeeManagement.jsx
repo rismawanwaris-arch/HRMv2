@@ -1063,7 +1063,7 @@ export default function EmployeeManagement() {
                       <div className="responsive-grid-2">
                         <FormField label="Jenis Berkas">
                           <select style={inputStyle} value={docCategory} onChange={e => setDocCategory(e.target.value)}>
-                            {['KTP', 'KK', 'Ijazah', 'Pas Foto', 'SIM', 'SKCK', 'NPWP', 'BPJS', 'Kontrak Kerja', 'Lainnya'].map(c => (
+                            {['CV', 'KTP', 'KK', 'Ijazah', 'Pas Foto', 'SIM', 'SKCK', 'NPWP', 'BPJS', 'Masa Percobaan', 'Kontrak Kerja', 'SK Pengangkatan', 'SP / Pelanggaran', 'Surat Resign / Paklaring', 'Lainnya'].map(c => (
                               <option key={c} value={c}>{c}</option>
                             ))}
                           </select>

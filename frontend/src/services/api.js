@@ -490,6 +490,17 @@ export const dropdownOptionsApi = {
 /**
  * --- STAFF API (tabel employees terpisah) ---
  */
+export const externalAssessmentApi = {
+  list: (params) => {
+    const qs = buildQueryString(params);
+    return api.get(`/external-assessments${qs ? '?' + qs : ''}`);
+  },
+  create: (data) => api.post('/external-assessments', data),
+  bulkImport: (items) => api.post('/external-assessments/bulk', { items }),
+  update: (id, data) => api.put(`/external-assessments/${id}`, data),
+  remove: (id) => api.delete(`/external-assessments/${id}`),
+};
+
 export const staffApi = {
   getAll: (params) => {
     const qs = buildQueryString(params);

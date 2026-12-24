@@ -759,6 +759,41 @@ async function initDb() {
       `);
       await query.run('CREATE INDEX IF NOT EXISTS idx_emp_docs_emp ON employee_documents(employee_id)').catch(() => {});
 
+      await query.run(`
+        CREATE TABLE IF NOT EXISTS external_assessments (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          source TEXT NOT NULL,
+          candidate_id INTEGER REFERENCES candidates(id) ON DELETE SET NULL,
+          employee_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+          participant_name TEXT NOT NULL,
+          whatsapp TEXT,
+          position TEXT,
+          session_id TEXT,
+          completed_at TEXT,
+          math_correct INTEGER,
+          math_total INTEGER,
+          math_score REAL,
+          tab_switches INTEGER DEFAULT 0,
+          math_status TEXT,
+          psy_logika REAL,
+          psy_sikap REAL,
+          psy_kk REAL,
+          psy_aptitude REAL,
+          cog_math REAL,
+          cog_sn REAL,
+          cog_sjt REAL,
+          final_score REAL,
+          recommendation_status TEXT,
+          notes TEXT,
+          recorded_by TEXT,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
+      await query.run('CREATE INDEX IF NOT EXISTS idx_ext_assess_source ON external_assessments(source)').catch(() => {});
+      await query.run('CREATE INDEX IF NOT EXISTS idx_ext_assess_cand ON external_assessments(candidate_id)').catch(() => {});
+      await query.run('CREATE INDEX IF NOT EXISTS idx_ext_assess_emp ON external_assessments(employee_id)').catch(() => {});
+
       // Attendance Records (agregat bulanan — otomatis di-sync dari daily_attendance, digunakan payroll)
       await query.run(`
         CREATE TABLE IF NOT EXISTS attendance_records (
@@ -949,6 +984,7 @@ async function initDb() {
         resolution_note TEXT,
         resolved_at TEXT,
         issued_by TEXT,
+        document_id INTEGER REFERENCES employee_documents(id) ON DELETE SET NULL,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
       )
@@ -1159,6 +1195,7 @@ async function initDb() {
       'ALTER TABLE payroll_entries ADD COLUMN backup_shift_count INTEGER DEFAULT 0',
       'ALTER TABLE payroll_entries ADD COLUMN deduction_backup REAL DEFAULT 0',
       'ALTER TABLE attendance_backups ADD COLUMN charge_replaced INTEGER DEFAULT 0',
+      'ALTER TABLE discipline_records ADD COLUMN document_id INTEGER REFERENCES employee_documents(id) ON DELETE SET NULL',
     ];
     for (const stmt of sunfishAlterColumns) {
       await query.run(stmt).catch(() => {});

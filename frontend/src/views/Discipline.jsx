@@ -40,6 +40,8 @@ const getEmptyForm = () => ({
 export default function Discipline() {
   const [records, setRecords]     = useState([]);
   const [employees, setEmployees] = useState([]);
+  const [docFile, setDocFile] = useState(null);
+  const [previewDoc, setPreviewDoc] = useState(null);
   const [loading, setLoading]     = useState(true);
   const [fetchError, setFetchError] = useState('');
   const [stats, setStats]         = useState([]);
@@ -109,11 +111,23 @@ export default function Discipline() {
     }
     setSubmitting(true);
     try {
-      const res = await disciplineApi.create(form);
+      let payload = form;
+      if (docFile) {
+        const fd = new FormData();
+        fd.append('employee_id', form.employee_id);
+        fd.append('type', form.type);
+        fd.append('date', form.date);
+        fd.append('description', form.description);
+        fd.append('issued_by', form.issued_by || '');
+        fd.append('file', docFile);
+        payload = fd;
+      }
+      const res = await disciplineApi.create(payload);
       if (res.success) {
         setMessage({ type: 'success', text: res.message });
         setShowForm(false);
         setForm(getEmptyForm());
+        setDocFile(null);
         fetchAll();
       } else {
         setFormError(res.message || 'Gagal menyimpan catatan pelanggaran.');
@@ -122,6 +136,21 @@ export default function Discipline() {
       setFormError(err.message || 'Terjadi kesalahan. Coba lagi.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleViewAttachment = async (rec) => {
+    try {
+      const blob = await staffApi.fetchDocumentBlob(rec.employee_id, rec.document_id, false);
+      const blobUrl = URL.createObjectURL(blob);
+      setPreviewDoc({
+        title: `${rec.type} — ${rec.employee_name}`,
+        mime_type: rec.document_mime,
+        original_name: rec.document_name || 'lampiran',
+        blobUrl,
+      });
+    } catch (err) {
+      setMessage({ type: 'error', text: err.message || 'Gagal membuka lampiran.' });
     }
   };
 
@@ -264,6 +293,15 @@ export default function Discipline() {
                     <td style={{ padding: '12px', verticalAlign: 'top', fontSize: '13px', whiteSpace: 'nowrap' }}>{rec.date}</td>
                     <td style={{ padding: '12px', verticalAlign: 'top', fontSize: '13px', maxWidth: '240px' }}>
                       <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={rec.description}>{rec.description}</div>
+                      {rec.document_id && (
+                        <button
+                          type="button"
+                          onClick={() => handleViewAttachment(rec)}
+                          style={{ marginTop: '4px', padding: '2px 8px', borderRadius: '6px', border: '1px solid rgba(59,130,246,0.3)', background: 'rgba(59,130,246,0.1)', color: '#3b82f6', fontSize: '11px', fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}
+                        >
+                          📎 Lihat Lampiran
+                        </button>
+                      )}
                       {rec.status === 'Resolved' && rec.resolution_note && (
                         <div style={{ fontSize: '11px', color: 'var(--color-success)', marginTop: '4px' }}>✓ {rec.resolution_note}</div>
                       )}
@@ -339,12 +377,44 @@ export default function Discipline() {
                 <label style={lStyle}>Dikeluarkan Oleh</label>
                 <input style={iStyle} placeholder="Nama HRD / Atasan" value={form.issued_by} onChange={e => setForm(p => ({ ...p, issued_by: e.target.value }))} />
               </div>
+              <div>
+                <label style={lStyle}>Lampiran Surat / Bukti (Opsional)</label>
+                <input
+                  type="file"
+                  accept=".jpg,.jpeg,.png,.webp,.pdf"
+                  onChange={e => setDocFile(e.target.files?.[0] || null)}
+                  style={{ ...iStyle, padding: '7px 10px' }}
+                />
+                <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '4px' }}>
+                  JPG/PNG/WEBP/PDF maks 5 MB. Otomatis masuk ke folder berkas privat karyawan yang dipilih.
+                </div>
+              </div>
               {formError && <p style={{ margin: 0, color: 'var(--color-danger)', fontSize: '13px' }}>{formError}</p>}
               <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end', marginTop: '4px' }}>
                 <button type="button" className="btn btn-secondary" disabled={submitting} onClick={() => setShowForm(false)}>Batal</button>
                 <button type="submit" className="btn btn-primary" disabled={submitting}>{submitting ? 'Menyimpan...' : 'Simpan'}</button>
               </div>
             </form>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Preview Attachment Modal */}
+      {previewDoc && createPortal(
+        <div style={modalBack} onClick={() => { URL.revokeObjectURL(previewDoc.blobUrl); setPreviewDoc(null); }}>
+          <div style={{ ...modalBox, maxWidth: '780px', maxHeight: '90vh', display: 'flex', flexDirection: 'column' }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: 'var(--text-primary)' }}>{previewDoc.title}</h3>
+              <button type="button" onClick={() => { URL.revokeObjectURL(previewDoc.blobUrl); setPreviewDoc(null); }} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', fontSize: '20px', cursor: 'pointer' }}>&times;</button>
+            </div>
+            <div style={{ overflow: 'auto', display: 'flex', justifyContent: 'center', alignItems: 'center', flex: 1 }}>
+              {previewDoc.mime_type === 'application/pdf' ? (
+                <iframe src={previewDoc.blobUrl} title={previewDoc.original_name} style={{ width: '100%', height: '70vh', border: 'none', borderRadius: '8px' }} />
+              ) : (
+                <img src={previewDoc.blobUrl} alt={previewDoc.original_name} style={{ maxWidth: '100%', maxHeight: '70vh', objectFit: 'contain', borderRadius: '8px' }} />
+              )}
+            </div>
           </div>
         </div>,
         document.body
@@ -374,6 +444,26 @@ export default function Discipline() {
                 <button type="submit" className="btn btn-primary" disabled={resolving} style={{ background: '#10b981', borderColor: '#10b981' }}>{resolving ? 'Menyimpan...' : 'Tandai Selesai'}</button>
               </div>
             </form>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Preview Attachment Modal */}
+      {previewDoc && createPortal(
+        <div style={modalBack} onClick={() => { URL.revokeObjectURL(previewDoc.blobUrl); setPreviewDoc(null); }}>
+          <div style={{ ...modalBox, maxWidth: '780px', maxHeight: '90vh', display: 'flex', flexDirection: 'column' }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: 'var(--text-primary)' }}>{previewDoc.title}</h3>
+              <button type="button" onClick={() => { URL.revokeObjectURL(previewDoc.blobUrl); setPreviewDoc(null); }} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', fontSize: '20px', cursor: 'pointer' }}>&times;</button>
+            </div>
+            <div style={{ overflow: 'auto', display: 'flex', justifyContent: 'center', alignItems: 'center', flex: 1 }}>
+              {previewDoc.mime_type === 'application/pdf' ? (
+                <iframe src={previewDoc.blobUrl} title={previewDoc.original_name} style={{ width: '100%', height: '70vh', border: 'none', borderRadius: '8px' }} />
+              ) : (
+                <img src={previewDoc.blobUrl} alt={previewDoc.original_name} style={{ maxWidth: '100%', maxHeight: '70vh', objectFit: 'contain', borderRadius: '8px' }} />
+              )}
+            </div>
           </div>
         </div>,
         document.body
