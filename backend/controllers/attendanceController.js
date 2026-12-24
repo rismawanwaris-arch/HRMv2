@@ -250,7 +250,7 @@ exports.upsertDaily = async (req, res) => {
     if (!emp) return res.status(404).json({ success: false, message: 'Karyawan tidak ditemukan atau tidak aktif.' });
     const isCs = isCsEmployee(emp);
 
-    const { shift: rawShift = '', check_in_time = '', status: bodyStatus = 'Tidak Hadir', notes = '' } = req.body;
+    const { shift: rawShift = '', check_in_time = '', status: bodyStatus = 'Tidak Hadir', notes = '', manual_status = false } = req.body;
     const shift = (!isCs && rawShift === 'Sore') ? 'Siang' : rawShift;
     let cleanTime = '';
     if (check_in_time && String(check_in_time).trim() !== '') {
@@ -266,9 +266,14 @@ exports.upsertDaily = async (req, res) => {
 
     let status, is_late;
     if (cleanTime) {
-      const computed = computeStatus(shift, cleanTime, settings, isCs, effectiveSchedule);
-      status = computed.status;
-      is_late = computed.is_late;
+      if (manual_status && ['Hadir', 'Telat'].includes(bodyStatus)) {
+        status = bodyStatus;
+        is_late = bodyStatus === 'Telat' ? 1 : 0;
+      } else {
+        const computed = computeStatus(shift, cleanTime, settings, isCs, effectiveSchedule);
+        status = computed.status;
+        is_late = computed.is_late;
+      }
     } else {
       // Manual status: Tidak Hadir, Izin, Sakit, Cuti, Libur
       const allowed = ['Tidak Hadir', 'Izin', 'Sakit', 'Cuti', 'Libur'];

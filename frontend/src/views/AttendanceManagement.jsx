@@ -150,6 +150,7 @@ function InputHarian({ branches }) {
             check_in_time: r.check_in_time || '',
             status: r.status === 'Belum Absen' ? 'Tidak Hadir' : r.status,
             notes: r.notes || '',
+            manual_status: Boolean(r.record_id && r.check_in_time),
           };
         }
         setEdits(init);
@@ -175,8 +176,18 @@ function InputHarian({ branches }) {
     setEdits(p => {
       const cur = p[empId] || { shift: 'Pagi', check_in_time: '', status: 'Tidak Hadir', notes: '' };
       const updated = { ...cur, [field]: val };
-      if (field === 'check_in_time' && !val && ['Hadir', 'Telat', 'Belum Absen'].includes(cur.status)) {
-        updated.status = 'Tidak Hadir';
+      if (field === 'check_in_time' || field === 'shift') {
+        updated.manual_status = false;
+        if (field === 'check_in_time' && !val && ['Hadir', 'Telat', 'Belum Absen'].includes(cur.status)) {
+          updated.status = 'Tidak Hadir';
+        }
+      } else if (field === 'status') {
+        if (['Tidak Hadir', 'Izin', 'Sakit', 'Cuti', 'Libur'].includes(val)) {
+          updated.check_in_time = '';
+          updated.manual_status = false;
+        } else {
+          updated.manual_status = true;
+        }
       }
       return { ...p, [empId]: updated };
     });
@@ -299,7 +310,7 @@ function InputHarian({ branches }) {
 
     const isCs = Boolean(emp.is_cs);
     let previewStatus = e.status || 'Tidak Hadir';
-    if (e.check_in_time) {
+    if (e.check_in_time && !e.manual_status) {
       const freeLateApplies =
         scheduleInfo?.is_free_late &&
         (scheduleInfo.target_group === 'all' ||
@@ -384,21 +395,30 @@ function InputHarian({ branches }) {
           />
         </td>
         <td>
-          {e.check_in_time ? (
-            <StatusBadge status={previewStatus} />
-          ) : (
-            <select
-              style={{ ...inputS, width: '120px', padding: '5px 8px' }}
-              value={e.status || 'Tidak Hadir'}
-              onChange={ev => set(emp.id, 'status', ev.target.value)}
-            >
-              <option value="Tidak Hadir">Tidak Hadir</option>
-              <option value="Izin">Izin</option>
-              <option value="Sakit">Sakit</option>
-              <option value="Cuti">Cuti</option>
-              <option value="Libur">Libur</option>
-            </select>
-          )}
+          <select
+            style={{
+              ...inputS,
+              width: '126px',
+              padding: '5px 8px',
+              fontWeight: 600,
+              color:
+                previewStatus === 'Hadir' ? '#10b981' :
+                previewStatus === 'Telat' ? '#f59e0b' :
+                previewStatus === 'Libur' ? '#a855f7' :
+                previewStatus === 'Tidak Hadir' ? '#ef4444' :
+                'var(--text-primary)',
+            }}
+            value={e.check_in_time ? previewStatus : (e.status || 'Tidak Hadir')}
+            onChange={ev => set(emp.id, 'status', ev.target.value)}
+          >
+            {e.check_in_time && <option value="Hadir">Hadir</option>}
+            {e.check_in_time && <option value="Telat">Telat</option>}
+            <option value="Tidak Hadir">Tidak Hadir</option>
+            <option value="Izin">Izin</option>
+            <option value="Sakit">Sakit</option>
+            <option value="Cuti">Cuti</option>
+            <option value="Libur">Libur</option>
+          </select>
         </td>
         <td>
           <input
