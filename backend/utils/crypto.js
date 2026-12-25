@@ -6,13 +6,23 @@ const crypto = require('crypto');
  * development we fall back to a fixed dev-only value with a loud warning so
  * local setup still works.
  */
-const SECRET = (() => {
-  const fromEnv = process.env.JWT_SECRET;
-  if (fromEnv && fromEnv.length >= 16) return fromEnv;
+const WEAK_SECRETS = new Set([
+  'dev-only-insecure-secret-change-me',
+  'changeme',
+  'secret',
+  'password',
+  'admin123',
+]);
 
+const SECRET = (() => {
+  const fromEnv = (process.env.JWT_SECRET || '').trim();
   if (process.env.NODE_ENV === 'production') {
-    throw new Error('JWT_SECRET environment variable is required (min 16 chars) in production.');
+    if (fromEnv.length < 32 || WEAK_SECRETS.has(fromEnv.toLowerCase())) {
+      throw new Error('FATAL: JWT_SECRET environment variable must be a strong secret (min 32 chars) in production.');
+    }
+    return fromEnv;
   }
+  if (fromEnv.length >= 16) return fromEnv;
   console.warn('[crypto] JWT_SECRET not set — using an insecure development-only key. Do NOT use in production.');
   return 'dev-only-insecure-secret-change-me';
 })();

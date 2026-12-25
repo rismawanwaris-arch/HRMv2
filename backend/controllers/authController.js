@@ -11,6 +11,11 @@ const {
 } = require('../utils/rolePermissions');
 
 const MIN_PASSWORD_LENGTH = 8;
+const MAX_PASSWORD_LENGTH = 128;
+const MAX_USERNAME_LENGTH = 64;
+const USERNAME_REGEX = /^[a-zA-Z0-9._-]{3,50}$/;
+// Used to equalize timing when the requested username does not exist.
+const DUMMY_PASSWORD_HASH = hashPassword('dummy-timing-equalizer-secret-value');
 
 function sanitizeDeviceField(val, maxLen = 120) {
   if (val === undefined || val === null) return null;
@@ -20,12 +25,23 @@ function sanitizeDeviceField(val, maxLen = 120) {
 
 exports.login = async (req, res) => {
   try {
-    const { username, password } = req.body;
-    if (!username || !password) {
+    const { username, password } = req.body || {};
+    if (typeof username !== 'string' || typeof password !== 'string') {
+      return res.status(400).json({ success: false, message: 'Username dan password wajib berupa teks.' });
+    }
+    const cleanUsername = username.trim();
+    if (!cleanUsername || !password) {
       return res.status(400).json({ success: false, message: 'Username dan password wajib diisi.' });
     }
-    const admin = await query.get('SELECT * FROM admins WHERE username = ?', [username]);
-    if (admin && verifyPassword(password, admin.password)) {
+    if (cleanUsername.length > MAX_USERNAME_LENGTH || password.length > MAX_PASSWORD_LENGTH) {
+      return res.status(400).json({ success: false, message: 'Panjang username atau password melebihi batas yang diizinkan.' });
+    }
+    const admin = await query.get('SELECT * FROM admins WHERE username = ?', [cleanUsername]);
+    if (!admin) {
+      verifyPassword(password, DUMMY_PASSWORD_HASH);
+      return res.status(401).json({ success: false, message: 'Username atau password salah.' });
+    }
+    if (verifyPassword(password, admin.password)) {
       // Transparently upgrade legacy/low-iteration hashes on successful login.
       if (needsRehash(admin.password)) {
         try {
@@ -129,10 +145,16 @@ exports.changePassword = async (req, res) => {
     if (!username) {
       return res.status(401).json({ success: false, message: 'Sesi tidak valid.' });
     }
+    if (typeof oldPassword !== 'string' || typeof newPassword !== 'string') {
+      return res.status(400).json({ success: false, message: 'Password lama dan baru wajib diisi.' });
+    }
     if (!oldPassword || !newPassword) {
       return res.status(400).json({ success: false, message: 'Password lama dan baru wajib diisi.' });
     }
-    if (String(newPassword).length < MIN_PASSWORD_LENGTH) {
+    if (oldPassword.length > MAX_PASSWORD_LENGTH || newPassword.length > MAX_PASSWORD_LENGTH) {
+      return res.status(400).json({ success: false, message: `Panjang password maksimal ${MAX_PASSWORD_LENGTH} karakter.` });
+    }
+    if (newPassword.length < MIN_PASSWORD_LENGTH) {
       return res.status(400).json({ success: false, message: `Password baru minimal ${MIN_PASSWORD_LENGTH} karakter.` });
     }
 
@@ -199,18 +221,21 @@ exports.listAdmins = async (req, res) => {
 
 exports.createAdmin = async (req, res) => {
   try {
-    const { username, password, role } = req.body;
-    const cleanUsername = String(username || '').trim();
-    const cleanRole = String(role || '').trim().toLowerCase();
-    if (!cleanUsername || !password || !cleanRole) {
+    const { username, password, role } = req.body || {};
+    const cleanUsername = typeof username === 'string' ? username.trim() : '';
+    const cleanRole = typeof role === 'string' ? role.trim().toLowerCase() : '';
+    if (!cleanUsername || typeof password !== 'string' || !password || !cleanRole) {
       return res.status(400).json({ success: false, message: 'Username, password, dan level/role wajib diisi.' });
+    }
+    if (!USERNAME_REGEX.test(cleanUsername)) {
+      return res.status(400).json({ success: false, message: 'Username hanya boleh berisi huruf, angka, titik, underscore, atau strip (3-50 karakter).' });
     }
     const roleRow = await query.get('SELECT code, name FROM roles WHERE code = ?', [cleanRole]);
     if (!roleRow) {
       return res.status(400).json({ success: false, message: 'Level/role tidak ditemukan.' });
     }
-    if (String(password).length < MIN_PASSWORD_LENGTH) {
-      return res.status(400).json({ success: false, message: `Password minimal ${MIN_PASSWORD_LENGTH} karakter.` });
+    if (password.length < MIN_PASSWORD_LENGTH || password.length > MAX_PASSWORD_LENGTH) {
+      return res.status(400).json({ success: false, message: `Password minimal ${MIN_PASSWORD_LENGTH} dan maksimal ${MAX_PASSWORD_LENGTH} karakter.` });
     }
     const existing = await query.get('SELECT id FROM admins WHERE username = ?', [cleanUsername]);
     if (existing) {
@@ -260,9 +285,9 @@ exports.updateAdminRole = async (req, res) => {
 exports.resetAdminPassword = async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
-    const { newPassword } = req.body;
-    if (!newPassword || String(newPassword).length < MIN_PASSWORD_LENGTH) {
-      return res.status(400).json({ success: false, message: `Password baru minimal ${MIN_PASSWORD_LENGTH} karakter.` });
+    const { newPassword } = req.body || {};
+    if (typeof newPassword !== 'string' || newPassword.length < MIN_PASSWORD_LENGTH || newPassword.length > MAX_PASSWORD_LENGTH) {
+      return res.status(400).json({ success: false, message: `Password baru minimal ${MIN_PASSWORD_LENGTH} dan maksimal ${MAX_PASSWORD_LENGTH} karakter.` });
     }
     const target = await query.get('SELECT id, username FROM admins WHERE id = ?', [id]);
     if (!target) {
@@ -453,11 +478,24 @@ exports.refreshMobileSession = async (req, res) => {
     const sid = req.user.sid || crypto.randomUUID();
 
     if (req.user.sid) {
-      await query.run(
+      const upd = await query.run(
         'UPDATE mobile_sessions SET last_active_at = ?, expires_at = ? WHERE session_id = ? AND admin_id = ? AND revoked_at IS NULL',
         [nowIso, expiresAtIso, sid, req.user.id]
       );
+      if (!upd.changes) {
+        return res.status(401).json({
+          success: false,
+          code: 'SESSION_REVOKED',
+          message: 'Sesi perangkat mobile Anda telah dicabut. Silakan login kembali.',
+        });
+      }
     } else {
+      if (policy.single_device_mode) {
+        await query.run(
+          "UPDATE mobile_sessions SET revoked_at = ?, revoked_reason = 'new_device_login' WHERE admin_id = ? AND revoked_at IS NULL",
+          [nowIso, req.user.id]
+        );
+      }
       await query.run(
         `INSERT INTO mobile_sessions (
           session_id, admin_id, username, device_name, platform, ip_address,

@@ -108,6 +108,11 @@ export const authApi = {
   me: () => api.get('/auth/me'),
 
   /**
+   * Revoke current session on the server.
+   */
+  logout: () => api.post('/logout', {}),
+
+  /**
    * Change the password of the currently authenticated administrator.
    * @param {Object} data - Password change data.
    * @param {string} data.oldPassword - The current password.
@@ -225,6 +230,23 @@ export const candidateApi = {
   getDocumentUrl: (id, docId) => {
     const token = encodeURIComponent(localStorage.getItem('auth_token') || '');
     return `${API_BASE}/candidates/${id}/documents/${docId}/file?token=${token}`;
+  },
+
+  /**
+   * Fetch candidate document blob using Authorization Bearer header (avoids token in URL).
+   * @param {number} id - Candidate ID.
+   * @param {number} docId - Document ID.
+   * @returns {Promise<Blob>}
+   */
+  fetchDocumentBlob: async (id, docId) => {
+    const token = localStorage.getItem('auth_token');
+    const res = await fetch(`${API_BASE}/candidates/${id}/documents/${docId}/file`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      throw new Error('Gagal memuat dokumen kandidat.');
+    }
+    return res.blob();
   },
 
   /**

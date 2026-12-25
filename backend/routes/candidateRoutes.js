@@ -3,7 +3,7 @@ const rateLimit = require('express-rate-limit');
 const router = express.Router();
 const candidateController = require('../controllers/candidateController');
 const { requireRole } = require('../middleware/roleCheck');
-const { candidateCreationUpload, excelUpload, enforceDocumentMagicBytes } = require('../utils/helpers');
+const { candidateCreationUpload, excelUpload, enforceDocumentMagicBytes, enforceSpreadsheetMagicBytes, importRateLimiter } = require('../utils/helpers');
 
 const cvParseLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -20,7 +20,7 @@ router.post('/', candidateController.addCandidate);
 
 // Dedicated applicant upload & bulk excel routes (ZimaOS storage)
 router.get('/template-excel', candidateController.downloadCandidateTemplateExcel);
-router.post('/import-excel', excelUpload.single('file'), candidateController.importCandidatesExcel);
+router.post('/import-excel', importRateLimiter, excelUpload.single('file'), enforceSpreadsheetMagicBytes, candidateController.importCandidatesExcel);
 router.post('/parse-cv', ...cvParseGuard, candidateCreationUpload.single('file'), enforceDocumentMagicBytes, candidateController.parseCv);
 router.post(
   '/upload-with-docs',

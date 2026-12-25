@@ -2,11 +2,11 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const multer = require('multer');
-const { query } = require('../db');
+const { query, dataDir, uploadsDir } = require('../db');
 const { sanitizeFilenameFragment } = require('../utils/helpers');
 
-const EMPLOYEE_DOCS_ROOT = path.resolve(__dirname, '..', 'storage', 'employee_docs');
-const TEMP_UPLOAD_DIR = path.resolve(__dirname, '..', 'uploads', 'temp');
+const EMPLOYEE_DOCS_ROOT = path.resolve(dataDir, 'storage', 'employee_docs');
+const TEMP_UPLOAD_DIR = path.resolve(uploadsDir, 'temp');
 
 const ALLOWED_CATEGORIES = [
   'CV',

@@ -1,7 +1,7 @@
 const xlsx = require('xlsx');
 const fs = require('fs');
 const { query } = require('../db');
-const { generateAccessCode } = require('../utils/helpers');
+const { generateAccessCode, sanitizeSpreadsheetRows } = require('../utils/helpers');
 const { EMPLOYEE_FIELDS, buildInsert, buildUpdate } = require('../utils/candidateFields');
 const { STAFF_ALL_FIELDS, buildInsert: buildStaffInsert, buildUpdate: buildStaffUpdate } = require('../utils/staffFields');
 const { decryptRow, blindIndex } = require('../utils/fieldCrypto');
@@ -78,7 +78,7 @@ exports.getEmployees = async (req, res) => {
     res.json({ success: true, data: employees });
   } catch (error) {
     console.error('API Error (employees list):', error);
-    res.status(500).json({ success: false, message: 'Server error retrieving employees: ' + error.message });
+    res.status(500).json({ success: false, message: 'Server error retrieving employees.' });
   }
 };
 
@@ -240,13 +240,17 @@ exports.importExcel = async (req, res) => {
     }
 
     const filePath = req.file.path;
-    const workbook = xlsx.readFile(filePath);
-    const sheetName = workbook.SheetNames[0];
-    const worksheet = workbook.Sheets[sheetName];
-    const data = xlsx.utils.sheet_to_json(worksheet, { defval: '' });
-
-    // Hapus file temporary setelah dibaca
-    fs.unlinkSync(filePath);
+    let data = [];
+    try {
+      const workbook = xlsx.readFile(filePath, { dense: true, cellFormula: false, cellHTML: false, cellStyles: false });
+      const sheetName = workbook.SheetNames[0];
+      const worksheet = workbook.Sheets[sheetName];
+      data = sanitizeSpreadsheetRows(xlsx.utils.sheet_to_json(worksheet, { defval: '' }));
+    } finally {
+      if (fs.existsSync(filePath)) {
+        try { fs.unlinkSync(filePath); } catch {}
+      }
+    }
 
     if (data.length === 0) {
       return res.status(400).json({ success: false, message: 'File Excel kosong.' });
@@ -535,7 +539,7 @@ exports.importExcel = async (req, res) => {
         successCount++;
       } catch (err) {
         errorCount++;
-        errors.push(`Baris ${i + 2}: ${err.message}`);
+        errors.push(`Baris ${i + 2}: gagal menyimpan data (periksa format/duplikasi NIK).`);
       }
     }
 

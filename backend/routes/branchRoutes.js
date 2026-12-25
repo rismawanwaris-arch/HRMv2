@@ -4,7 +4,8 @@ const os = require('os');
 const multer = require('multer');
 const router = express.Router();
 const branchController = require('../controllers/branchController');
-const { requireRole } = require('../middleware/roleCheck');
+const { requireRole, requireMenu } = require('../middleware/roleCheck');
+const { importRateLimiter, enforceSpreadsheetMagicBytes } = require('../utils/helpers');
 
 const upload = multer({
   dest: path.join(os.tmpdir(), 'hrmv2-imports'),
@@ -17,10 +18,10 @@ const upload = multer({
 });
 
 router.get('/', branchController.getAllBranches);
-router.get('/template', requireRole('finance', 'master'), branchController.downloadTemplate);
-router.post('/import', requireRole('finance', 'master'), upload.single('file'), branchController.importBranches);
-router.post('/', requireRole('finance', 'master'), branchController.createBranch);
-router.delete('/:id', requireRole('finance', 'master'), branchController.deleteBranch);
-router.put('/:id', requireRole('finance', 'master'), branchController.updateBranch);
+router.get('/template', requireRole('finance', 'master'), requireMenu('cabang'), branchController.downloadTemplate);
+router.post('/import', requireRole('finance', 'master'), requireMenu('cabang'), importRateLimiter, upload.single('file'), enforceSpreadsheetMagicBytes, branchController.importBranches);
+router.post('/', requireRole('finance', 'master'), requireMenu('cabang'), branchController.createBranch);
+router.delete('/:id', requireRole('finance', 'master'), requireMenu('cabang'), branchController.deleteBranch);
+router.put('/:id', requireRole('finance', 'master'), requireMenu('cabang'), branchController.updateBranch);
 
 module.exports = router;

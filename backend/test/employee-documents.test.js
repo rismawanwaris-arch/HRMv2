@@ -1,4 +1,5 @@
 const { dbReady, login, authed, request, app } = require('./helpers');
+const { dataDir } = require('../db');
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -33,7 +34,7 @@ describe('Hardened Employee Documents Storage & Security', () => {
   });
 
   after(() => {
-    const root = path.resolve(__dirname, '..', 'storage', 'employee_docs');
+    const root = path.resolve(dataDir, 'storage', 'employee_docs');
     for (const folder of createdFolders) {
       const target = path.resolve(root, folder);
       if (target.startsWith(root + path.sep) && fs.existsSync(target)) {
@@ -75,7 +76,7 @@ describe('Hardened Employee Documents Storage & Security', () => {
     assert.equal(doc.folder_name, `${empId}_Adi_Mulyadi`);
     createdFolders.push(doc.folder_name);
 
-    const diskPath = path.resolve(__dirname, '..', 'storage', 'employee_docs', doc.folder_name, doc.stored_filename);
+    const diskPath = path.resolve(dataDir, 'storage', 'employee_docs', doc.folder_name, doc.stored_filename);
     assert.ok(fs.existsSync(diskPath));
 
     // Direct static URL must NOT serve the image (SPA fallback returns text/html or 404)

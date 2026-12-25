@@ -6,6 +6,7 @@ const path = require('path');
  * Loads variables into process.env from local or root .env files if not already defined.
  */
 function loadEnv() {
+  if (process.env.NODE_ENV === 'test') return;
   const candidatePaths = [
     path.join(__dirname, '..', '.env'),
     path.join(__dirname, '..', '..', '.env'),

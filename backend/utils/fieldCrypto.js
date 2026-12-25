@@ -22,16 +22,25 @@ const ENCRYPTED_COLUMNS = [
   'health_history', 'allergies', 'medications',
 ];
 
-const rawKey = process.env.DATA_ENCRYPTION_KEY || '';
+const rawKey = (process.env.DATA_ENCRYPTION_KEY || '').trim();
 let encKey = null;
 let indexKey = null;
+
+if (process.env.NODE_ENV === 'production') {
+  if (!rawKey) {
+    if (process.env.ALLOW_PLAINTEXT_PII !== 'true') {
+      throw new Error('FATAL: DATA_ENCRYPTION_KEY environment variable is required (min 32 chars) in production to protect employee PII. Set ALLOW_PLAINTEXT_PII=true only if you explicitly accept plaintext storage.');
+    }
+    console.warn('[fieldCrypto] ALLOW_PLAINTEXT_PII=true — sensitive columns (NIK, NPWP, bank, health) are stored in plaintext in production.');
+  } else if (rawKey.length < 32) {
+    throw new Error('FATAL: DATA_ENCRYPTION_KEY must be at least 32 characters in production.');
+  }
+}
 
 if (rawKey) {
   const master = /^[0-9a-fA-F]{64}$/.test(rawKey) ? Buffer.from(rawKey, 'hex') : Buffer.from(rawKey, 'utf8');
   encKey = Buffer.from(crypto.hkdfSync('sha256', master, Buffer.alloc(0), 'hrmv2-field-encryption', 32));
   indexKey = Buffer.from(crypto.hkdfSync('sha256', master, Buffer.alloc(0), 'hrmv2-blind-index', 32));
-} else if (process.env.NODE_ENV === 'production') {
-  console.warn('[fieldCrypto] DATA_ENCRYPTION_KEY is not set — sensitive columns (NIK, NPWP, bank, health) are stored in plaintext.');
 }
 
 function isEnabled() {

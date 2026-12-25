@@ -122,20 +122,18 @@ exports.create = async (req, res) => {
   }
 };
 
+let loanTxChain = Promise.resolve();
+function withLoanTx(fn) {
+  const next = loanTxChain.then(fn, fn);
+  loanTxChain = next.catch(() => {});
+  return next;
+}
+
 exports.recordPayment = async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
-    const loan = await query.get('SELECT * FROM employee_loans WHERE id = ?', [id]);
-    if (!loan) return res.status(404).json({ success: false, message: 'Pinjaman tidak ditemukan.' });
-    if (loan.status !== 'Active') {
-      return res.status(400).json({ success: false, message: `Pinjaman berstatus ${loan.status} tidak dapat menerima pembayaran.` });
-    }
-
     const amount = Math.round(parseFloat(req.body.amount) || 0);
     if (amount <= 0) return res.status(400).json({ success: false, message: 'Nominal pembayaran harus lebih dari 0.' });
-    if (amount > loan.remaining_amount) {
-      return res.status(400).json({ success: false, message: 'Nominal pembayaran melebihi sisa pinjaman.' });
-    }
 
     const paymentDate = req.body.payment_date && /^\d{4}-\d{2}-\d{2}$/.test(req.body.payment_date)
       ? req.body.payment_date
@@ -143,28 +141,51 @@ exports.recordPayment = async (req, res) => {
     const method = req.body.payment_method ? String(req.body.payment_method).trim() : 'Tunai';
     const notes = req.body.notes ? String(req.body.notes).trim() : null;
     const actor = req.user?.username || 'system';
-    const nextRemaining = Math.max(0, loan.remaining_amount - amount);
-    const nextStatus = nextRemaining <= 0 ? 'Paid Off' : 'Active';
 
-    await query.run('BEGIN TRANSACTION');
-    try {
-      await query.run(
-        `INSERT INTO loan_payments (loan_id, employee_id, period, amount, payment_date, payment_method, notes, recorded_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, loan.employee_id, paymentDate.slice(0, 7), amount, paymentDate, method, notes, actor]
-      );
-      await query.run(
-        'UPDATE employee_loans SET remaining_amount = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-        [nextRemaining, nextStatus, id]
-      );
-      await query.run('COMMIT');
-    } catch (txErr) {
-      await query.run('ROLLBACK').catch(() => {});
-      throw txErr;
+    const outcome = await withLoanTx(async () => {
+      const loan = await query.get('SELECT * FROM employee_loans WHERE id = ?', [id]);
+      if (!loan) return { status: 404, message: 'Pinjaman tidak ditemukan.' };
+      if (loan.status !== 'Active') {
+        return { status: 400, message: `Pinjaman berstatus ${loan.status} tidak dapat menerima pembayaran.` };
+      }
+
+      await query.run('BEGIN TRANSACTION');
+      try {
+        const upd = await query.run(
+          `UPDATE employee_loans
+           SET remaining_amount = remaining_amount - ?,
+               status = CASE WHEN remaining_amount - ? <= 0 THEN 'Paid Off' ELSE 'Active' END,
+               updated_at = CURRENT_TIMESTAMP
+           WHERE id = ? AND status = 'Active' AND remaining_amount >= ?`,
+          [amount, amount, id, amount]
+        );
+        if (!upd.changes) {
+          await query.run('ROLLBACK').catch(() => {});
+          return { status: 400, message: 'Pinjaman sudah lunas/tidak aktif atau nominal melebihi sisa pinjaman.' };
+        }
+        await query.run(
+          `INSERT INTO loan_payments (loan_id, employee_id, period, amount, payment_date, payment_method, notes, recorded_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [id, loan.employee_id, paymentDate.slice(0, 7), amount, paymentDate, method, notes, actor]
+        );
+        await query.run('COMMIT');
+      } catch (txErr) {
+        await query.run('ROLLBACK').catch(() => {});
+        throw txErr;
+      }
+
+      const updated = await query.get('SELECT * FROM employee_loans WHERE id = ?', [id]);
+      return { status: 200, updated };
+    });
+
+    if (outcome.status !== 200) {
+      return res.status(outcome.status).json({ success: false, message: outcome.message });
     }
-
-    const updated = await query.get('SELECT * FROM employee_loans WHERE id = ?', [id]);
-    res.json({ success: true, data: updated, message: nextStatus === 'Paid Off' ? 'Pembayaran dicatat — Pinjaman LUNAS.' : 'Pembayaran pinjaman berhasil dicatat.' });
+    res.json({
+      success: true,
+      data: outcome.updated,
+      message: outcome.updated.status === 'Paid Off' ? 'Pembayaran dicatat — Pinjaman LUNAS.' : 'Pembayaran pinjaman berhasil dicatat.',
+    });
   } catch (err) {
     console.error('API Error (loans recordPayment):', err);
     res.status(500).json({ success: false, message: 'Server error.' });

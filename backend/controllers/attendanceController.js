@@ -426,12 +426,12 @@ exports.getMonthlySummary = async (req, res) => {
                + COUNT(CASE WHEN d.status = 'Cuti' THEN 1 END)
              ) AS effective_days,
              COUNT(CASE WHEN d.is_late = 1 THEN 1 END) AS late_count,
-             (SELECT COUNT(*) FROM attendance_backups ab WHERE ab.employee_id = e.id AND ab.date BETWEEN '${startDate}' AND '${endDate}' AND ab.status IN ('Hadir', 'Telat')) AS backup_count,
-             (SELECT COALESCE(SUM(ab.rate_amount), 0) FROM attendance_backups ab WHERE ab.employee_id = e.id AND ab.date BETWEEN '${startDate}' AND '${endDate}' AND ab.status IN ('Hadir', 'Telat')) AS backup_amount,
-             (SELECT COUNT(*) FROM attendance_backups ab WHERE ab.replaced_employee_id = e.id AND ab.date BETWEEN '${startDate}' AND '${endDate}') AS replaced_count,
-             (SELECT COUNT(*) FROM attendance_backups ab WHERE ab.replaced_employee_id = e.id AND ab.date BETWEEN '${startDate}' AND '${endDate}' AND ab.status IN ('Hadir', 'Telat') AND COALESCE(ab.charge_replaced, 0) = 1) AS replaced_charged_count,
-             (SELECT COALESCE(SUM(ab.rate_amount), 0) FROM attendance_backups ab WHERE ab.replaced_employee_id = e.id AND ab.date BETWEEN '${startDate}' AND '${endDate}' AND ab.status IN ('Hadir', 'Telat') AND COALESCE(ab.charge_replaced, 0) = 1) AS deduction_backup,
-             (SELECT COUNT(DISTINCT ab.date) FROM attendance_backups ab WHERE ab.employee_id = e.id AND ab.date BETWEEN '${startDate}' AND '${endDate}' AND ab.status IN ('Hadir', 'Telat')
+             (SELECT COUNT(*) FROM attendance_backups ab WHERE ab.employee_id = e.id AND ab.date BETWEEN ? AND ? AND ab.status IN ('Hadir', 'Telat')) AS backup_count,
+             (SELECT COALESCE(SUM(ab.rate_amount), 0) FROM attendance_backups ab WHERE ab.employee_id = e.id AND ab.date BETWEEN ? AND ? AND ab.status IN ('Hadir', 'Telat')) AS backup_amount,
+             (SELECT COUNT(*) FROM attendance_backups ab WHERE ab.replaced_employee_id = e.id AND ab.date BETWEEN ? AND ?) AS replaced_count,
+             (SELECT COUNT(*) FROM attendance_backups ab WHERE ab.replaced_employee_id = e.id AND ab.date BETWEEN ? AND ? AND ab.status IN ('Hadir', 'Telat') AND COALESCE(ab.charge_replaced, 0) = 1) AS replaced_charged_count,
+             (SELECT COALESCE(SUM(ab.rate_amount), 0) FROM attendance_backups ab WHERE ab.replaced_employee_id = e.id AND ab.date BETWEEN ? AND ? AND ab.status IN ('Hadir', 'Telat') AND COALESCE(ab.charge_replaced, 0) = 1) AS deduction_backup,
+             (SELECT COUNT(DISTINCT ab.date) FROM attendance_backups ab WHERE ab.employee_id = e.id AND ab.date BETWEEN ? AND ? AND ab.status IN ('Hadir', 'Telat')
                AND NOT EXISTS (SELECT 1 FROM daily_attendance dd WHERE dd.employee_id = e.id AND dd.date = ab.date AND dd.status IN ('Hadir', 'Telat', 'Cuti'))) AS backup_extra_days,
              a.id AS record_id, a.days_absent, a.late_count AS rec_late_count,
              a.cash_advance, a.fake_money,
@@ -442,7 +442,16 @@ exports.getMonthlySummary = async (req, res) => {
       LEFT JOIN attendance_records a ON a.employee_id = e.id AND a.period = ?
       WHERE (e.status = 'Active' OR (e.status IN ('Resign', 'Terminated') AND e.resign_date IS NOT NULL AND e.resign_date >= ?))
     `;
-    const params = [startDate, endDate, period, startDate];
+    const params = [
+      startDate, endDate,
+      startDate, endDate,
+      startDate, endDate,
+      startDate, endDate,
+      startDate, endDate,
+      startDate, endDate,
+      startDate, endDate,
+      period, startDate,
+    ];
     if (branch_id) { sql += ' AND e.branch_id = ?'; params.push(branch_id); }
     if (city && String(city).trim() !== '') {
       sql += " AND LOWER(TRIM(COALESCE(b.city, ''))) LIKE LOWER(?)";

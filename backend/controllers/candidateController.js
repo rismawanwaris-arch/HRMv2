@@ -1,5 +1,5 @@
 const { query, uploadsDir } = require('../db');
-const { generateAccessCode, getCandidateFolderName, upload, cleanupUploadedFiles, verifyDocumentMagicBytes } = require('../utils/helpers');
+const { generateAccessCode, getCandidateFolderName, upload, cleanupUploadedFiles, verifyDocumentMagicBytes, sanitizeSpreadsheetRows } = require('../utils/helpers');
 const { CANDIDATE_FIELDS, buildInsert, buildUpdate } = require('../utils/candidateFields');
 const { decryptRow, blindIndex } = require('../utils/fieldCrypto');
 const { parseCvWithGemini } = require('../utils/geminiCvParser');
@@ -238,9 +238,12 @@ exports.deleteCandidate = async (req, res) => {
       throw txErr;
     }
 
+    const uploadsRoot = path.resolve(uploadsDir);
     for (const doc of docs) {
-      if (doc.file_path && fs.existsSync(doc.file_path)) {
-        try { fs.unlinkSync(doc.file_path); } catch {}
+      if (!doc.file_path) continue;
+      const resolved = path.resolve(doc.file_path);
+      if (resolved.startsWith(uploadsRoot + path.sep) && fs.existsSync(resolved)) {
+        try { fs.unlinkSync(resolved); } catch {}
       }
     }
 
@@ -321,8 +324,12 @@ exports.deleteDocument = async (req, res) => {
     const docId = parseInt(String(req.params.doc_id));
     const doc = await query.get('SELECT * FROM candidate_documents WHERE id = ? AND candidate_id = ?', [docId, candidateId]);
     if (!doc) return res.status(404).json({ success: false, message: 'Dokumen tidak ditemukan' });
-    if (fs.existsSync(doc.file_path)) {
-      try { fs.unlinkSync(doc.file_path); } catch (e) {}
+    const uploadsRoot = path.resolve(uploadsDir);
+    if (doc.file_path) {
+      const resolved = path.resolve(doc.file_path);
+      if (resolved.startsWith(uploadsRoot + path.sep) && fs.existsSync(resolved)) {
+        try { fs.unlinkSync(resolved); } catch (e) {}
+      }
     }
     await query.run('DELETE FROM candidate_documents WHERE id = ?', [docId]);
     const updatedDocs = await query.all('SELECT * FROM candidate_documents WHERE candidate_id = ? ORDER BY id DESC', [candidateId]);
@@ -722,10 +729,10 @@ exports.importCandidatesExcel = async (req, res) => {
     const filePath = req.file.path;
     let rows = [];
     try {
-      const workbook = xlsx.readFile(filePath);
+      const workbook = xlsx.readFile(filePath, { dense: true, cellFormula: false, cellHTML: false, cellStyles: false });
       const sheetName = workbook.SheetNames[0];
       const worksheet = workbook.Sheets[sheetName];
-      rows = xlsx.utils.sheet_to_json(worksheet, { defval: '' });
+      rows = sanitizeSpreadsheetRows(xlsx.utils.sheet_to_json(worksheet, { defval: '' }));
     } finally {
       if (fs.existsSync(filePath)) {
         try { fs.unlinkSync(filePath); } catch {}
@@ -868,7 +875,7 @@ exports.importCandidatesExcel = async (req, res) => {
         successCount++;
         insertedCandidates.push({ id: candidateId, name, access_code: accessCode });
       } catch (err) {
-        errors.push(`Baris ${rowNum} (${name}): ${err.message}`);
+        errors.push(`Baris ${rowNum} (${name}): gagal menyimpan data pelamar.`);
         skippedCount++;
       }
     }
@@ -1008,9 +1015,13 @@ exports.parseCv = async (req, res) => {
     if (req.file && fs.existsSync(req.file.path)) {
       try { fs.unlinkSync(req.file.path); } catch (e) {}
     }
-    res.status(500).json({
+    const rawMsg = String(error?.message || '');
+    const safeMsg = /GEMINI_API_KEY|Gemini/i.test(rawMsg)
+      ? rawMsg
+      : 'Gagal memproses CV dengan Gemini AI.';
+    res.status(error?.status || 500).json({
       success: false,
-      message: error.message || 'Gagal memproses CV dengan Gemini AI.'
+      message: safeMsg
     });
   }
 };

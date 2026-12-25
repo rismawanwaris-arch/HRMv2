@@ -1,6 +1,7 @@
 const xlsx = require('xlsx');
 const fs = require('fs');
 const { query } = require('../db');
+const { sanitizeSpreadsheetRows } = require('../utils/helpers');
 
 /**
  * Get all branches
@@ -203,9 +204,9 @@ exports.importBranches = async (req, res) => {
     }
     let data;
     try {
-      const workbook = xlsx.readFile(req.file.path);
+      const workbook = xlsx.readFile(req.file.path, { dense: true, cellFormula: false, cellHTML: false, cellStyles: false });
       const ws = workbook.Sheets[workbook.SheetNames[0]];
-      data = xlsx.utils.sheet_to_json(ws, { defval: '' });
+      data = sanitizeSpreadsheetRows(xlsx.utils.sheet_to_json(ws, { defval: '' }));
     } finally {
       if (fs.existsSync(req.file.path)) {
         try { fs.unlinkSync(req.file.path); } catch {}
@@ -244,7 +245,7 @@ exports.importBranches = async (req, res) => {
         }
         successCount++;
       } catch (err) {
-        errors.push(`Baris ${i + 2} (${code}): ${err.message}`);
+        errors.push(`Baris ${i + 2} (${code}): gagal menyimpan data cabang.`);
         errorCount++;
       }
     }

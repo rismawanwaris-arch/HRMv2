@@ -339,4 +339,246 @@ describe('Security Hardening & Regression Suite', () => {
     assert.equal((await staffClient.delete('/api/candidates/999999')).status, 403);
     assert.equal((await staffClient.delete('/api/stages/999999')).status, 403);
   });
+
+  it('SEC-10: admin role with dropdown_settings cannot access or modify /api/settings core endpoints', async () => {
+    const adminUser = 'sec_admin_' + Date.now();
+    const createAdmin = await masterClient.post('/api/admins').send({
+      username: adminUser,
+      password: 'Password123!',
+      role: 'admin',
+    });
+    assert.equal(createAdmin.status, 200);
+
+    const adminLogin = await request(app).post('/api/login').send({
+      username: adminUser,
+      password: 'Password123!',
+    });
+    assert.equal(adminLogin.status, 200);
+    const adminClient = authed(adminLogin.body.token);
+
+    // Allowed: dropdown-options
+    assert.equal((await adminClient.get('/api/settings/dropdown-options')).status, 200);
+    const ddRes = await adminClient.get('/api/settings/dropdown-options');
+    assert.equal((await adminClient.put('/api/settings/dropdown-options').send({
+      contract_types: ddRes.body.data.contract_types,
+    })).status, 200);
+
+    // Forbidden: core settings endpoints
+    for (const [method, endpoint, body] of [
+      ['get', '/api/settings'],
+      ['put', '/api/settings', { working_days_per_month: 25 }],
+      ['get', '/api/settings/mobile-config'],
+      ['get', '/api/settings/penalty-rules'],
+      ['get', '/api/settings/special-schedules'],
+      ['get', '/api/settings/backup-rates'],
+    ]) {
+      const res = body ? await adminClient[method](endpoint).send(body) : await adminClient[method](endpoint);
+      assert.equal(res.status, 403, `Expected 403 for admin ${method.toUpperCase()} ${endpoint}, got ${res.status}`);
+      assert.equal(res.body.code, 'FORBIDDEN_ROLE');
+    }
+  });
+
+  it('SEC-13: dynamic RBAC enforces menu permissions on test banks, mobile APIs, and discipline delete', async () => {
+    const roleCode = 'dash_only_' + Date.now();
+    const createRole = await masterClient.post('/api/roles').send({
+      code: roleCode,
+      name: 'Dashboard Only',
+      permissions: ['dashboard'],
+    });
+    assert.equal(createRole.status, 201);
+
+    const dashUser = 'sec_dash_' + Date.now();
+    const createUser = await masterClient.post('/api/admins').send({
+      username: dashUser,
+      password: 'Password123!',
+      role: roleCode,
+    });
+    assert.equal(createUser.status, 200);
+
+    const dashLogin = await request(app).post('/api/login').send({
+      username: dashUser,
+      password: 'Password123!',
+    });
+    assert.equal(dashLogin.status, 200);
+    const dashClient = authed(dashLogin.body.token);
+
+    const forbiddenChecks = [
+      ['get', '/api/admin/questions'],
+      ['get', '/api/admin/training-questions'],
+      ['get', '/api/mobile/assets'],
+      ['post', '/api/mobile/sync/asset', { client_uuid: 'rbactest-asset-1234', name: 'X', category: 'Y', branch_id: branchId }],
+      ['post', '/api/mobile/sync/visit', { client_uuid: 'rbactest-visit-1234', branch_id: branchId, visitor_name: 'X', purpose: 'Y' }],
+      ['post', '/api/mobile/sync/incident', { client_uuid: 'rbactest-inc-12345', branch_id: branchId, title: 'X', description: 'Y', reported_by: 'Z' }],
+      ['get', '/api/mobile/attendance/today'],
+      ['get', '/api/mobile/leaves/requests'],
+      ['get', '/api/mobile/overtime'],
+      ['get', '/api/mobile/reimbursements'],
+      ['get', '/api/mobile/photos/nonexistent.jpg'],
+    ];
+    for (const [method, endpoint, body] of forbiddenChecks) {
+      const res = body ? await dashClient[method](endpoint).send(body) : await dashClient[method](endpoint);
+      assert.equal(res.status, 403, `Expected 403 for dashboard-only ${method.toUpperCase()} ${endpoint}, got ${res.status}`);
+      assert.equal(res.body.code, 'FORBIDDEN_ROLE');
+    }
+
+    // staff cannot delete discipline records
+    const discDel = await staffClient.delete('/api/discipline/999999');
+    assert.equal(discDel.status, 403);
+    assert.equal(discDel.body.code, 'FORBIDDEN_ROLE');
+  });
+
+  it('SEC-15: CSP, Permissions-Policy, and nosniff perimeter headers are enforced', async () => {
+    const res = await request(app).get('/api/mobile/health');
+    assert.equal(res.status, 200);
+    const csp = res.headers['content-security-policy'] || '';
+    assert.match(csp, /script-src 'self'/);
+    assert.match(csp, /object-src 'none'/);
+    assert.match(csp, /frame-ancestors 'none'/);
+    assert.ok(res.headers['permissions-policy'], 'Permissions-Policy header must be set');
+    assert.equal(res.headers['x-content-type-options'], 'nosniff');
+  });
+
+  it('SEC-16: public training test submission rejects out-of-range ratings', async () => {
+    const candRes = await masterClient.post('/api/candidates').send({
+      name: 'Training Bounds Candidate',
+      phone: '081200001111',
+    });
+    assert.equal(candRes.status, 201);
+    const candId = candRes.body.candidateId;
+    const accessCode = candRes.body.accessCode;
+
+    // Move candidate to stage 6 (Tes Pasca Training)
+    const updStage = await masterClient.put(`/api/candidates/${candId}`).send({
+      name: 'Training Bounds Candidate',
+      status: 'Active',
+      current_stage: 6,
+    });
+    assert.equal(updStage.status, 200);
+
+    const valRes = await request(app).get(`/api/training-test/validate/${accessCode}`);
+    assert.equal(valRes.status, 200);
+    assert.equal(valRes.body.isValid, true);
+    const firstStmtId = valRes.body.statements[0].id;
+
+    const highRes = await request(app).post('/api/training-test/submit').send({
+      code: accessCode,
+      ratings: { [firstStmtId]: 9999 },
+    });
+    assert.equal(highRes.status, 400);
+
+    const negRes = await request(app).post('/api/training-test/submit').send({
+      code: accessCode,
+      ratings: { [firstStmtId]: -5 },
+    });
+    assert.equal(negRes.status, 400);
+  });
+
+  it('SEC-17: atomic loan payment and leave cancel prevent double-apply under concurrent requests', async () => {
+    // 1. Concurrent loan payment
+    const loanRes = await masterClient.post('/api/loans').send({
+      employee_id: employeeId,
+      loan_type: 'Kasbon',
+      principal_amount: 100000,
+      tenor_months: 1,
+      start_period: '2026-12',
+    });
+    assert.equal(loanRes.status, 201);
+    const loanId = loanRes.body.data.id;
+
+    const [p1, p2] = await Promise.all([
+      masterClient.post(`/api/loans/${loanId}/payment`).send({ amount: 100000, payment_date: '2026-12-25' }),
+      masterClient.post(`/api/loans/${loanId}/payment`).send({ amount: 100000, payment_date: '2026-12-25' }),
+    ]);
+    const payStatuses = [p1.status, p2.status].sort((a, b) => a - b);
+    assert.deepEqual(payStatuses, [200, 400], `Expected [200, 400], got ${JSON.stringify(payStatuses)}`);
+
+    const loanAfter = await masterClient.get(`/api/loans/${loanId}`);
+    assert.equal(loanAfter.status, 200);
+    assert.equal(loanAfter.body.data.remaining_amount, 0);
+    assert.equal(loanAfter.body.data.status, 'Paid Off');
+
+    // 2. Concurrent leave cancel on Approved request
+    const typesRes = await masterClient.get('/api/leaves/types');
+    const annualType = typesRes.body.data.find((t) => t.code === 'ANNUAL') || typesRes.body.data[0];
+
+    const balBeforeRes = await masterClient.get(`/api/leaves/balances?employee_id=${employeeId}&year=2027`);
+    const balBefore = balBeforeRes.body.data.find((b) => b.leave_type_id === annualType.id);
+    const usedBefore = balBefore ? balBefore.used : 0;
+
+    const leaveCreate = await masterClient.post('/api/leaves/requests').send({
+      employee_id: employeeId,
+      leave_type_id: annualType.id,
+      start_date: '2027-01-10',
+      end_date: '2027-01-11',
+      reason: 'Concurrency cancel test',
+    });
+    assert.equal(leaveCreate.status, 201);
+    const leaveId = leaveCreate.body.data.id;
+
+    const approveRes = await masterClient.put(`/api/leaves/requests/${leaveId}/approve`).send({});
+    assert.equal(approveRes.status, 200);
+
+    const [c1, c2] = await Promise.all([
+      masterClient.put(`/api/leaves/requests/${leaveId}/cancel`).send({}),
+      masterClient.put(`/api/leaves/requests/${leaveId}/cancel`).send({}),
+    ]);
+    const cancelStatuses = [c1.status, c2.status].sort((a, b) => a - b);
+    assert.deepEqual(cancelStatuses, [200, 400], `Expected [200, 400], got ${JSON.stringify(cancelStatuses)}`);
+
+    const balAfterRes = await masterClient.get(`/api/leaves/balances?employee_id=${employeeId}&year=2027`);
+    const balAfter = balAfterRes.body.data.find((b) => b.leave_type_id === annualType.id);
+    assert.equal(balAfter.used, usedBefore);
+  });
+
+  it('SEC-18: auth rejects oversized/non-string credentials and invalid admin usernames', async () => {
+    const longPassword = 'A'.repeat(129);
+    const webLong = await request(app).post('/api/login').send({ username: 'admin', password: longPassword });
+    assert.equal(webLong.status, 400);
+
+    const mobLong = await request(app).post('/api/mobile/login').send({ username: 'admin', password: longPassword });
+    assert.equal(mobLong.status, 400);
+
+    const webNonStr = await request(app).post('/api/login').send({ username: ['admin'], password: 'x' });
+    assert.equal(webNonStr.status, 400);
+
+    const mobNonStr = await request(app).post('/api/mobile/login').send({ username: ['admin'], password: 'x' });
+    assert.equal(mobNonStr.status, 400);
+
+    const badUsername = await masterClient.post('/api/admins').send({
+      username: 'bad user!!',
+      password: 'Password123!',
+      role: 'staff',
+    });
+    assert.equal(badUsername.status, 400);
+  });
+
+  it('SEC-20: spreadsheet imports reject spoofed HTML files and createVisit sanitizes existing_photos', async () => {
+    const fakeHtml = Buffer.from('<html><script>alert(1)</script></html>', 'utf-8');
+
+    const empImp = await masterClient
+      .post('/api/employees/import')
+      .attach('file', fakeHtml, { filename: 'employees.xlsx', contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    assert.equal(empImp.status, 400);
+
+    const branchImp = await masterClient
+      .post('/api/branches/import')
+      .attach('file', fakeHtml, { filename: 'branches.xlsx', contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    assert.equal(branchImp.status, 400);
+
+    const candImp = await masterClient
+      .post('/api/candidates/import-excel')
+      .attach('file', fakeHtml, { filename: 'candidates.xlsx', contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    assert.equal(candImp.status, 400);
+
+    const visitRes = await masterClient.post('/api/outlet-activity/visits').send({
+      branch_id: branchId,
+      visit_date: getLocalTodayStr(),
+      purpose: 'Sanitize existing_photos test',
+      existing_photos: ['../../etc/passwd', 'nonexistent.jpg'],
+    });
+    assert.equal(visitRes.status, 201);
+    const visitDetail = await masterClient.get(`/api/outlet-activity/visits/${visitRes.body.id}`);
+    assert.equal(visitDetail.status, 200);
+    assert.deepEqual(visitDetail.body.data.photos, []);
+  });
 });

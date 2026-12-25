@@ -471,10 +471,14 @@ exports.submitPeriod = async (req, res) => {
 
     await query.run('BEGIN TRANSACTION');
     try {
-      await query.run(
-        "UPDATE payroll_periods SET status='Submitted', submitted_at=CURRENT_TIMESTAMP, submitted_by=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+      const upd = await query.run(
+        "UPDATE payroll_periods SET status='Submitted', submitted_at=CURRENT_TIMESTAMP, submitted_by=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='Draft'",
         [actor, pp.id]
       );
+      if (!upd.changes) {
+        await query.run('ROLLBACK').catch(() => {});
+        return res.status(400).json({ success: false, message: 'Payroll sudah diajukan.' });
+      }
 
       // Record installment payments for employee loans automatically upon payroll lock
       const loanEntries = await query.all(

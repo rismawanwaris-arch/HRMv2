@@ -80,13 +80,16 @@ exports.submitTest = async (req, res) => {
     const kepribadianResults = [], cognitiveDetails = [];
 
     dbQuestions.forEach(q => {
-      const candidateAns = answers[q.id];
+      const rawAns = answers[q.id];
+      const safeAns = (typeof rawAns === 'string' || typeof rawAns === 'number' || typeof rawAns === 'boolean')
+        ? String(rawAns).slice(0, 500)
+        : '';
       const isCorrect = q.question_type === 'essay'
-        ? String(candidateAns || '').trim().toLowerCase() === String(q.correct_option || '').trim().toLowerCase()
-        : candidateAns === q.correct_option;
+        ? safeAns.trim().toLowerCase() === String(q.correct_option || '').trim().toLowerCase()
+        : safeAns === String(q.correct_option ?? '');
 
       if (!isCorrect && ['numerik', 'situasional', 'produk', 'nominal'].includes(q.subtest)) {
-        cognitiveDetails.push({ subtest: q.subtest, question_text: q.question_text, candidate_answer: candidateAns || '-', correct_answer: q.correct_option });
+        cognitiveDetails.push({ subtest: q.subtest, question_text: q.question_text, candidate_answer: safeAns || '-', correct_answer: q.correct_option });
       }
 
       if (q.subtest === 'numerik') { numerikTotal++; if (isCorrect) numerikCorrect++; }
@@ -94,7 +97,7 @@ exports.submitTest = async (req, res) => {
       else if (q.subtest === 'produk') { produkTotal++; if (isCorrect) produkCorrect++; }
       else if (q.subtest === 'nominal') { nominalTotal++; if (isCorrect) nominalCorrect++; }
       else if (q.subtest === 'kepribadian') {
-        kepribadianResults.push({ questionId: q.id, type: q.question_type, dimension: q.dimension, answer: candidateAns });
+        kepribadianResults.push({ questionId: q.id, type: q.question_type, dimension: q.dimension, answer: safeAns });
       }
     });
 
@@ -292,15 +295,32 @@ exports.submitTrainingTest = async (req, res) => {
     if (dbStatements.length === 0) return res.status(400).json({ success: false, message: 'Belum ada indikator pernyataan training di bank soal.' });
 
     let sum = 0;
-    dbStatements.forEach(stmt => { sum += parseInt(ratings[stmt.id], 10) || 0; });
+    const sanitizedRatings = {};
+    for (const stmt of dbStatements) {
+      const raw = ratings[stmt.id];
+      if (raw === undefined || raw === null || raw === '') {
+        sanitizedRatings[stmt.id] = 0;
+        continue;
+      }
+      const rawStr = String(raw).trim();
+      if (!/^\d+$/.test(rawStr)) {
+        return res.status(400).json({ success: false, message: 'Setiap nilai indikator training harus berupa bilangan bulat 0 sampai 10.' });
+      }
+      const val = parseInt(rawStr, 10);
+      if (val < 0 || val > 10) {
+        return res.status(400).json({ success: false, message: 'Setiap nilai indikator training harus berada di antara 0 sampai 10.' });
+      }
+      sanitizedRatings[stmt.id] = val;
+      sum += val;
+    }
     const averageScore = parseFloat((sum / dbStatements.length).toFixed(2));
     const passed = averageScore >= 6.5 ? 1 : 0;
     const scoreTrainingPercentage = Math.round((averageScore / 10) * 100);
-    const cleanNotes = notes ? String(notes).trim() : '';
+    const cleanNotes = notes ? String(notes).trim().slice(0, 2000) : '';
 
     const upd = await query.run(
       `UPDATE stage6_mcu_ref SET score_training = ?, passed = ?, ref_check_notes = ?, test_completed_at = CURRENT_TIMESTAMP, training_details = ? WHERE candidate_id = ? AND test_completed_at IS NULL`,
-      [scoreTrainingPercentage, passed, cleanNotes, JSON.stringify(ratings), candidate.id]
+      [scoreTrainingPercentage, passed, cleanNotes, JSON.stringify(sanitizedRatings), candidate.id]
     );
     if (upd.changes === 0) {
       return res.status(400).json({ success: false, message: 'Evaluasi training untuk kandidat ini sudah pernah dikirim.' });

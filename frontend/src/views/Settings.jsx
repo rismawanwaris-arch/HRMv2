@@ -374,12 +374,24 @@ export default function Settings({ currentRole = 'master' }) {
     try {
       const targetUrl = customBaseUrl || mobileConfig?.recommended_base_url || '/api';
       const cleanUrl = targetUrl.replace(/\/$/, '');
-      const res = await fetch(`${cleanUrl}/mobile/master-data`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: 'application/json'
-        }
-      });
+      const trustedOrigins = new Set([window.location.origin]);
+      let isSameOrTrustedOrigin = false;
+      try {
+        const parsedTarget = new URL(cleanUrl, window.location.origin);
+        isSameOrTrustedOrigin = trustedOrigins.has(parsedTarget.origin);
+      } catch {
+        isSameOrTrustedOrigin = false;
+      }
+
+      // Never send admin Bearer token to arbitrary cross-origin URLs
+      const endpoint = isSameOrTrustedOrigin
+        ? `${cleanUrl}/mobile/master-data`
+        : `${cleanUrl}/mobile/health`;
+      const headers = isSameOrTrustedOrigin
+        ? { Authorization: `Bearer ${token}`, Accept: 'application/json' }
+        : { Accept: 'application/json' };
+
+      const res = await fetch(endpoint, { headers });
       const end = performance.now();
       const latency = Math.round(end - start);
       const contentType = res.headers.get('content-type') || '';

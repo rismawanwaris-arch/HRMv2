@@ -3,6 +3,7 @@ const path = require('path');
 const os = require('os');
 const router = express.Router();
 const employeeController = require('../controllers/employeeController');
+const { importRateLimiter, enforceSpreadsheetMagicBytes } = require('../utils/helpers');
 
 const multer = require('multer');
 const ALLOWED_IMPORT_EXT = ['.xlsx', '.xls', '.csv'];
@@ -19,7 +20,7 @@ const upload = multer({
 router.get('/template', employeeController.downloadTemplate);
 router.get('/', employeeController.getEmployees);
 router.post('/manual', employeeController.addEmployeeManual);
-router.post('/import', upload.single('file'), employeeController.importExcel);
+router.post('/import', importRateLimiter, upload.single('file'), enforceSpreadsheetMagicBytes, employeeController.importExcel);
 router.put('/:id', employeeController.updateEmployee);
 
 module.exports = router;

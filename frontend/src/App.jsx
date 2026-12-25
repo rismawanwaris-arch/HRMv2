@@ -171,10 +171,13 @@ function App() {
     localStorage.setItem('app_theme', theme);
   }, [theme]);
 
-  const handleLogout = useCallback(() => {
+  const handleLogout = useCallback((notifyServer = true) => {
     if (pwCloseTimerRef.current) {
       clearTimeout(pwCloseTimerRef.current);
       pwCloseTimerRef.current = null;
+    }
+    if (notifyServer && localStorage.getItem('auth_token')) {
+      authApi.logout().catch(() => {});
     }
     localStorage.removeItem('auth_token');
     localStorage.removeItem('auth_username');
@@ -193,7 +196,7 @@ function App() {
 
   useEffect(() => {
     const handleAuthExpired = () => {
-      handleLogout();
+      handleLogout(false);
     };
     window.addEventListener('auth:expired', handleAuthExpired);
     return () => {
@@ -443,7 +446,7 @@ function App() {
 
   // Login Check
   if (!isAuthenticated) {
-    return <Login onLogin={handleLogin} setView={setView} />;
+    return <Login onLogin={handleLogin} />;
   }
 
   return (
@@ -833,7 +836,7 @@ function App() {
               type="button"
               className="sidebar-footer-btn"
               title="Logout"
-              onClick={handleLogout}
+              onClick={() => handleLogout(true)}
               style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'transparent', border: 'none', color: 'var(--color-danger)', cursor: 'pointer', padding: '6px 8px', borderRadius: '7px', transition: 'background-color 150ms ease-out, color 150ms ease-out, scale 150ms ease-out', width: '100%', textAlign: 'left', fontSize: '11px' }}
               onMouseOver={e => e.currentTarget.style.background = 'var(--color-danger-bg)'}
               onMouseOut={e => e.currentTarget.style.background = 'transparent'}

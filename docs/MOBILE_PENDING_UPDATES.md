@@ -10,6 +10,16 @@ Dokumen ini menjadi catatan tunggal setiap perubahan fitur/API di Website & Back
 
 ## Antrean Update Saat Ini
 
+- [ ] **`[WAJIB]` Persiapan Deploy Internet, `MOBILE_API_KEY` AKTIF & Hardening RBAC Mobile** *(2026-12-25)*
+  - **Ringkasan:** `MOBILE_API_KEY` kini **AKTIF** di server (`.env` & `backend/.env`). Seluruh request `/api/mobile/*` dan alias `/api/*` (kecuali `/api/mobile/health`) **wajib** menyertakan header `X-Mobile-App-Key` — tanpa header valid server mengembalikan `403 INVALID_APP_KEY`. Selain itu, backend kini menerapkan Content-Security-Policy (CSP), `Permissions-Policy`, opt-in HSTS (`FORCE_HTTPS=true`), global rate limiting (`/api`: 300 req/menit/IP; import Excel: 15 req/15 menit/IP), validasi kredensial ketat (`username` maks 64, `password` maks 128), pengecekan transaksi atomik pada pembayaran pinjaman & pembatalan cuti, serta penegakan `requireMenu(...)` per modul di seluruh endpoint `/api/mobile/*` dan alias `/api/*` (100% *backward compatible* untuk role bawaan `master`, `admin`, `hr`, `finance`, `staff`, `frontliner`).
+  - **Yang perlu dilakukan di Flutter:**
+    1. **WAJIB** kirim header `X-Mobile-App-Key: <MOBILE_API_KEY>` pada seluruh request `/api/mobile/*` & alias `/api/*` (kecuali `/api/mobile/health`). Ambil nilainya langsung dari file `.env` server dan inject saat build via `--dart-define=MOBILE_API_KEY=...` (jangan di-hardcode atau di-commit ke repositori Git).
+    2. Wajib gunakan `https://` untuk `baseUrl` di build rilis (`cleartextTrafficPermitted="false"` / ATS aktif).
+    3. Tangani respons `403 FORBIDDEN_ROLE` dengan menampilkan pesan bahwa level/role akun tidak memiliki akses ke menu tersebut (terutama untuk level custom buatan Master).
+    4. Tangani respons `429 Too Many Requests` dengan *backoff*/pesan retry ramah pengguna saat terkena global/sync rate limiting.
+    5. Pastikan tidak ada input password > 128 karakter di form login dan tetap simpan token + `session_policy` hanya di `flutter_secure_storage`.
+  - **Panduan Lengkap:** [`docs/MOBILE_SECURITY_REMEDIATION_GUIDE.md`](./MOBILE_SECURITY_REMEDIATION_GUIDE.md)
+
 - [ ] **`[OPSIONAL]` Berkas & Dokumen Pendukung Karyawan (Terproteksi)** *(2026-12-24)*
   - **Ringkasan:** Website & Backend kini mendukung upload dan preview berkas pendukung karyawan (KTP, KK, Ijazah, Pas Foto, SIM, SKCK, NPWP, BPJS, Kontrak Kerja) per folder terisolasi `{id}_{nama}` di penyimpanan privat (`GET/POST /api/staff/:id/documents`, `GET /api/staff/:id/documents/:docId/file`, `DELETE /api/staff/:id/documents/:docId`). Tidak berdampak ke kontrak API mobile yang ada.
   - **Yang perlu dilakukan di Flutter (opsional):**

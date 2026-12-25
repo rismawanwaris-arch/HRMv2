@@ -39,10 +39,15 @@ backend/*.db*
 backend/*.sqlite*
 data/
 backend/data/
+storage/
+backend/storage/
 uploads/
 backend/uploads/
 temp_uploads/
 backend/temp_uploads/
+data_karyawan*.xlsx
+*.xlsx
+*.xls
 
 # ==============================================================================
 # PRODUCTION & BUILD OUTPUTS

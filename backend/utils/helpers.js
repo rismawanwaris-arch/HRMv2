@@ -1,4 +1,5 @@
 const multer = require('multer');
+const rateLimit = require('express-rate-limit');
 const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
@@ -326,6 +327,106 @@ function enforceDocumentMagicBytes(req, res, next) {
 }
 
 /**
+ * Rate limiter for expensive Excel/CSV import endpoints (skipped in test mode).
+ */
+const _excelImportLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Terlalu banyak permintaan import file. Coba lagi beberapa saat lagi.' },
+});
+
+function importRateLimiter(req, res, next) {
+  if (process.env.NODE_ENV === 'test') return next();
+  return _excelImportLimiter(req, res, next);
+}
+
+/**
+ * Verify binary magic bytes of uploaded spreadsheet files (.xlsx, .xls, .csv).
+ * Blocks spoofed HTML/XML/script payloads renamed to spreadsheet extensions.
+ * @param {Array<{path: string, originalname?: string}>} [files]
+ * @returns {boolean}
+ */
+function verifySpreadsheetMagicBytes(files) {
+  if (!files || !Array.isArray(files) || files.length === 0) return true;
+  for (const f of files) {
+    if (!f || !f.path || !fs.existsSync(f.path)) return false;
+    try {
+      const ext = path.extname(f.originalname || f.path || '').toLowerCase();
+      const fd = fs.openSync(f.path, 'r');
+      const buf = Buffer.alloc(512);
+      const bytesRead = fs.readSync(fd, buf, 0, 512, 0);
+      fs.closeSync(fd);
+      if (bytesRead < 1) return false;
+
+      if (ext === '.xlsx') {
+        const isZip = bytesRead >= 4 && buf[0] === 0x50 && buf[1] === 0x4b && (buf[2] === 0x03 || buf[2] === 0x05) && (buf[3] === 0x04 || buf[3] === 0x06);
+        if (!isZip) return false;
+      } else if (ext === '.xls') {
+        const isOle2 = bytesRead >= 8 &&
+          buf[0] === 0xd0 && buf[1] === 0xcf && buf[2] === 0x11 && buf[3] === 0xe0 &&
+          buf[4] === 0xa1 && buf[5] === 0xb1 && buf[6] === 0x1a && buf[7] === 0xe1;
+        if (!isOle2) return false;
+      } else if (ext === '.csv') {
+        const sample = buf.subarray(0, bytesRead);
+        if (sample.includes(0x00)) return false;
+        const headText = sample.toString('utf8').trimStart().toLowerCase();
+        if (/^(<html|<!doctype|<script|<\?xml)/.test(headText)) return false;
+      } else {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Express middleware enforcing magic-byte validation on uploaded spreadsheet files.
+ */
+function enforceSpreadsheetMagicBytes(req, res, next) {
+  const files = req.file ? [req.file] : (Array.isArray(req.files) ? req.files : []);
+  if (files.length > 0 && !verifySpreadsheetMagicBytes(files)) {
+    cleanupUploadedFiles(files);
+    return res.status(400).json({
+      success: false,
+      message: 'File spreadsheet tidak valid atau terdeteksi bukan file asli (.xlsx/.xls/.csv).',
+    });
+  }
+  return next();
+}
+
+const DANGEROUS_ROW_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/**
+ * Strip prototype-pollution keys from parsed spreadsheet rows and enforce a max row cap.
+ * @param {Array<Object>} rows
+ * @param {number} [maxRows=5000]
+ * @returns {Array<Object>}
+ */
+function sanitizeSpreadsheetRows(rows, maxRows = 5000) {
+  if (!Array.isArray(rows)) return [];
+  if (rows.length > maxRows) {
+    const err = new Error(`Jumlah baris file melebihi batas maksimal ${maxRows} baris per import.`);
+    err.status = 400;
+    throw err;
+  }
+  return rows.map((row) => {
+    const clean = {};
+    if (row && typeof row === 'object') {
+      for (const [k, v] of Object.entries(row)) {
+        if (!DANGEROUS_ROW_KEYS.has(k)) {
+          clean[k] = v;
+        }
+      }
+    }
+    return clean;
+  });
+}
+
+/**
  * Generate a random access code using a CSPRNG.
  * @param {string} [prefix] - Optional prefix (e.g. 'MAN-' for manual entries).
  * @returns {string}
@@ -352,5 +453,9 @@ module.exports = {
   enforceImageMagicBytes,
   verifyDocumentMagicBytes,
   enforceDocumentMagicBytes,
+  verifySpreadsheetMagicBytes,
+  enforceSpreadsheetMagicBytes,
+  sanitizeSpreadsheetRows,
+  importRateLimiter,
   generateAccessCode
 };

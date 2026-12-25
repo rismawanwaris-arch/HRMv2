@@ -351,89 +351,107 @@ exports.createRequest = async (req, res) => {
   }
 };
 
+let leaveTxChain = Promise.resolve();
+function withLeaveTx(fn) {
+  const next = leaveTxChain.then(fn, fn);
+  leaveTxChain = next.catch(() => {});
+  return next;
+}
+
 exports.approveRequest = async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
-    const reqRow = await query.get('SELECT * FROM leave_requests WHERE id = ?', [id]);
-    if (!reqRow) return res.status(404).json({ success: false, message: 'Pengajuan cuti tidak ditemukan.' });
-    if (reqRow.status !== 'Pending') {
-      return res.status(400).json({ success: false, message: `Pengajuan sudah berstatus ${reqRow.status}.` });
-    }
-
-    const lt = await query.get('SELECT * FROM leave_types WHERE id = ?', [reqRow.leave_type_id]);
-    if (!lt) return res.status(404).json({ success: false, message: 'Jenis cuti tidak ditemukan.' });
-
-    const { dates, error: dateErr } = enumerateDatesUTC(reqRow.start_date, reqRow.end_date);
-    if (dateErr) return res.status(400).json({ success: false, message: dateErr });
-
     const settings = await getSettings();
     const rules = await getPenaltyRules();
     const startDay = parseInt(settings.payroll_period_start_day, 10) || 29;
     const endDay = parseInt(settings.payroll_period_end_day, 10) || 28;
     const actor = req.user?.username || 'system';
     const approvalNotes = req.body.approval_notes ? String(req.body.approval_notes).trim() : null;
-    const year = parseInt(reqRow.start_date.slice(0, 4), 10);
 
-    if (lt.default_quota > 0) {
-      const bal = await ensureBalanceRow(reqRow.employee_id, lt, year, settings);
-      const remaining = (bal.quota + bal.carry_over) - bal.used;
-      if (remaining < reqRow.total_days) {
-        return res.status(400).json({
-          success: false,
-          message: `Saldo ${lt.name} tidak mencukupi untuk disetujui (sisa ${remaining} hari).`,
-        });
-      }
-    }
-
-    const noteText = `[Cuti] ${lt.name}${reqRow.reason ? `: ${reqRow.reason}` : ''}`;
-    const affectedPeriods = new Set();
-
-    await query.run('BEGIN TRANSACTION');
-    try {
-      const upd = await query.run(
-        "UPDATE leave_requests SET status = 'Approved', approved_by = ?, approved_at = CURRENT_TIMESTAMP, approval_notes = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'Pending'",
-        [actor, approvalNotes, id]
-      );
-      if (!upd.changes) {
-        await query.run('ROLLBACK').catch(() => {});
-        return res.status(400).json({ success: false, message: 'Pengajuan cuti sudah diproses sebelumnya.' });
+    const outcome = await withLeaveTx(async () => {
+      const reqRow = await query.get('SELECT * FROM leave_requests WHERE id = ?', [id]);
+      if (!reqRow) return { status: 404, message: 'Pengajuan cuti tidak ditemukan.' };
+      if (reqRow.status !== 'Pending') {
+        return { status: 400, message: `Pengajuan sudah berstatus ${reqRow.status}.` };
       }
 
+      const lt = await query.get('SELECT * FROM leave_types WHERE id = ?', [reqRow.leave_type_id]);
+      if (!lt) return { status: 404, message: 'Jenis cuti tidak ditemukan.' };
+
+      const { dates, error: dateErr } = enumerateDatesUTC(reqRow.start_date, reqRow.end_date);
+      if (dateErr) return { status: 400, message: dateErr };
+
+      const year = parseInt(reqRow.start_date.slice(0, 4), 10);
       if (lt.default_quota > 0) {
-        await query.run(
-          'UPDATE leave_balances SET used = used + ?, updated_at = CURRENT_TIMESTAMP WHERE employee_id = ? AND leave_type_id = ? AND year = ?',
-          [reqRow.total_days, reqRow.employee_id, lt.id, year]
+        const bal = await ensureBalanceRow(reqRow.employee_id, lt, year, settings);
+        const remaining = (bal.quota + bal.carry_over) - bal.used;
+        if (remaining < reqRow.total_days) {
+          return {
+            status: 400,
+            message: `Saldo ${lt.name} tidak mencukupi untuk disetujui (sisa ${remaining} hari).`,
+          };
+        }
+      }
+
+      const noteText = `[Cuti] ${lt.name}${reqRow.reason ? `: ${reqRow.reason}` : ''}`;
+      const affectedPeriods = new Set();
+
+      await query.run('BEGIN TRANSACTION');
+      try {
+        const upd = await query.run(
+          "UPDATE leave_requests SET status = 'Approved', approved_by = ?, approved_at = CURRENT_TIMESTAMP, approval_notes = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'Pending'",
+          [actor, approvalNotes, id]
         );
+        if (!upd.changes) {
+          await query.run('ROLLBACK').catch(() => {});
+          return { status: 400, message: 'Pengajuan cuti sudah diproses sebelumnya.' };
+        }
+
+        if (lt.default_quota > 0) {
+          const balUpd = await query.run(
+            'UPDATE leave_balances SET used = used + ?, updated_at = CURRENT_TIMESTAMP WHERE employee_id = ? AND leave_type_id = ? AND year = ? AND (quota + carry_over - used) >= ?',
+            [reqRow.total_days, reqRow.employee_id, lt.id, year, reqRow.total_days]
+          );
+          if (!balUpd.changes) {
+            await query.run('ROLLBACK').catch(() => {});
+            return { status: 400, message: 'Saldo cuti tidak mencukupi untuk disetujui.' };
+          }
+        }
+
+        for (const dateStr of dates) {
+          await query.run(
+            `INSERT INTO daily_attendance (employee_id, date, shift, check_in_time, status, is_late, notes)
+             VALUES (?, ?, '', NULL, ?, 0, ?)
+             ON CONFLICT(employee_id, date) DO UPDATE SET
+               shift = '', check_in_time = NULL, status = excluded.status, is_late = 0,
+               notes = excluded.notes, updated_at = CURRENT_TIMESTAMP`,
+            [reqRow.employee_id, dateStr, lt.attendance_status, noteText]
+          );
+          affectedPeriods.add(getPeriodForDate(dateStr, startDay, endDay));
+        }
+
+        for (const period of affectedPeriods) {
+          await syncEmployeePeriod(reqRow.employee_id, period, settings, rules);
+        }
+
+        await query.run('COMMIT');
+      } catch (txErr) {
+        await query.run('ROLLBACK').catch(() => {});
+        throw txErr;
       }
 
-      for (const dateStr of dates) {
-        await query.run(
-          `INSERT INTO daily_attendance (employee_id, date, shift, check_in_time, status, is_late, notes)
-           VALUES (?, ?, '', NULL, ?, 0, ?)
-           ON CONFLICT(employee_id, date) DO UPDATE SET
-             shift = '', check_in_time = NULL, status = excluded.status, is_late = 0,
-             notes = excluded.notes, updated_at = CURRENT_TIMESTAMP`,
-          [reqRow.employee_id, dateStr, lt.attendance_status, noteText]
-        );
-        affectedPeriods.add(getPeriodForDate(dateStr, startDay, endDay));
-      }
+      const updated = await query.get('SELECT * FROM leave_requests WHERE id = ?', [id]);
+      return { status: 200, updated, synced_days: dates.length };
+    });
 
-      for (const period of affectedPeriods) {
-        await syncEmployeePeriod(reqRow.employee_id, period, settings, rules);
-      }
-
-      await query.run('COMMIT');
-    } catch (txErr) {
-      await query.run('ROLLBACK').catch(() => {});
-      throw txErr;
+    if (outcome.status !== 200) {
+      return res.status(outcome.status).json({ success: false, message: outcome.message });
     }
-
-    const updated = await query.get('SELECT * FROM leave_requests WHERE id = ?', [id]);
     res.json({
       success: true,
-      data: updated,
-      synced_days: dates.length,
-      message: `Cuti disetujui dan disinkronkan ke absensi (${dates.length} hari).`,
+      data: outcome.updated,
+      synced_days: outcome.synced_days,
+      message: `Cuti disetujui dan disinkronkan ke absensi (${outcome.synced_days} hari).`,
     });
   } catch (err) {
     console.error('API Error (approveRequest):', err);
@@ -470,63 +488,77 @@ exports.rejectRequest = async (req, res) => {
 exports.cancelRequest = async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
-    const reqRow = await query.get('SELECT * FROM leave_requests WHERE id = ?', [id]);
-    if (!reqRow) return res.status(404).json({ success: false, message: 'Pengajuan cuti tidak ditemukan.' });
-    if (!['Pending', 'Approved'].includes(reqRow.status)) {
-      return res.status(400).json({ success: false, message: `Pengajuan berstatus ${reqRow.status} tidak dapat dibatalkan.` });
-    }
-    const isApprover = ['finance', 'master'].includes(req.user?.role);
-    if (reqRow.status === 'Approved' && !isApprover) {
-      return res.status(403).json({ success: false, code: 'FORBIDDEN_ROLE', message: 'Hanya Finance atau Master yang dapat membatalkan cuti yang sudah disetujui.' });
-    }
-    if (!isApprover && reqRow.requested_by !== req.user?.username) {
-      return res.status(403).json({ success: false, code: 'FORBIDDEN_OWNER', message: 'Akses ditolak. Anda hanya dapat membatalkan pengajuan cuti yang Anda buat sendiri.' });
-    }
-
     const actorNotes = req.body.approval_notes ? String(req.body.approval_notes).trim() : null;
     const settings = await getSettings();
     const rules = await getPenaltyRules();
     const startDay = parseInt(settings.payroll_period_start_day, 10) || 29;
     const endDay = parseInt(settings.payroll_period_end_day, 10) || 28;
+    const isApprover = ['finance', 'master'].includes(req.user?.role);
 
-    await query.run('BEGIN TRANSACTION');
-    try {
-      if (reqRow.status === 'Approved') {
-        const lt = await query.get('SELECT * FROM leave_types WHERE id = ?', [reqRow.leave_type_id]);
-        const year = parseInt(reqRow.start_date.slice(0, 4), 10);
-        if (lt && lt.default_quota > 0) {
-          await query.run(
-            'UPDATE leave_balances SET used = MAX(0, used - ?), updated_at = CURRENT_TIMESTAMP WHERE employee_id = ? AND leave_type_id = ? AND year = ?',
-            [reqRow.total_days, reqRow.employee_id, lt.id, year]
-          );
-        }
-
-        if (lt) {
-          await query.run(
-            `DELETE FROM daily_attendance
-             WHERE employee_id = ? AND date BETWEEN ? AND ?
-               AND status = ? AND notes LIKE '[Cuti] %'`,
-            [reqRow.employee_id, reqRow.start_date, reqRow.end_date, lt.attendance_status]
-          );
-        }
-
-        const { dates } = enumerateDatesUTC(reqRow.start_date, reqRow.end_date);
-        const affectedPeriods = new Set((dates || []).map((d) => getPeriodForDate(d, startDay, endDay)));
-        for (const period of affectedPeriods) {
-          await syncEmployeePeriod(reqRow.employee_id, period, settings, rules);
-        }
+    const outcome = await withLeaveTx(async () => {
+      const reqRow = await query.get('SELECT * FROM leave_requests WHERE id = ?', [id]);
+      if (!reqRow) return { status: 404, message: 'Pengajuan cuti tidak ditemukan.' };
+      if (!['Pending', 'Approved'].includes(reqRow.status)) {
+        return { status: 400, message: `Pengajuan berstatus ${reqRow.status} tidak dapat dibatalkan.` };
+      }
+      if (reqRow.status === 'Approved' && !isApprover) {
+        return { status: 403, code: 'FORBIDDEN_ROLE', message: 'Hanya Finance atau Master yang dapat membatalkan cuti yang sudah disetujui.' };
+      }
+      if (!isApprover && reqRow.requested_by !== req.user?.username) {
+        return { status: 403, code: 'FORBIDDEN_OWNER', message: 'Akses ditolak. Anda hanya dapat membatalkan pengajuan cuti yang Anda buat sendiri.' };
       }
 
-      await query.run(
-        "UPDATE leave_requests SET status = 'Cancelled', approval_notes = COALESCE(?, approval_notes), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-        [actorNotes, id]
-      );
-      await query.run('COMMIT');
-    } catch (txErr) {
-      await query.run('ROLLBACK').catch(() => {});
-      throw txErr;
-    }
+      await query.run('BEGIN TRANSACTION');
+      try {
+        const upd = await query.run(
+          "UPDATE leave_requests SET status = 'Cancelled', approval_notes = COALESCE(?, approval_notes), updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = ?",
+          [actorNotes, id, reqRow.status]
+        );
+        if (!upd.changes) {
+          await query.run('ROLLBACK').catch(() => {});
+          return { status: 400, message: 'Pengajuan cuti sudah diproses sebelumnya.' };
+        }
 
+        if (reqRow.status === 'Approved') {
+          const lt = await query.get('SELECT * FROM leave_types WHERE id = ?', [reqRow.leave_type_id]);
+          const year = parseInt(reqRow.start_date.slice(0, 4), 10);
+          if (lt && lt.default_quota > 0) {
+            await query.run(
+              'UPDATE leave_balances SET used = MAX(0, used - ?), updated_at = CURRENT_TIMESTAMP WHERE employee_id = ? AND leave_type_id = ? AND year = ?',
+              [reqRow.total_days, reqRow.employee_id, lt.id, year]
+            );
+          }
+
+          if (lt) {
+            await query.run(
+              `DELETE FROM daily_attendance
+               WHERE employee_id = ? AND date BETWEEN ? AND ?
+                 AND status = ? AND notes LIKE '[Cuti] %'`,
+              [reqRow.employee_id, reqRow.start_date, reqRow.end_date, lt.attendance_status]
+            );
+          }
+
+          const { dates } = enumerateDatesUTC(reqRow.start_date, reqRow.end_date);
+          const affectedPeriods = new Set((dates || []).map((d) => getPeriodForDate(d, startDay, endDay)));
+          for (const period of affectedPeriods) {
+            await syncEmployeePeriod(reqRow.employee_id, period, settings, rules);
+          }
+        }
+
+        await query.run('COMMIT');
+      } catch (txErr) {
+        await query.run('ROLLBACK').catch(() => {});
+        throw txErr;
+      }
+
+      return { status: 200 };
+    });
+
+    if (outcome.status !== 200) {
+      const payload = { success: false, message: outcome.message };
+      if (outcome.code) payload.code = outcome.code;
+      return res.status(outcome.status).json(payload);
+    }
     res.json({ success: true, message: 'Pengajuan cuti berhasil dibatalkan.' });
   } catch (err) {
     console.error('API Error (cancelRequest):', err);

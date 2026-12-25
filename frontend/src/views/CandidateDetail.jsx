@@ -212,8 +212,15 @@ function CandidateDetail({ candidateId, onBack }) {
     }
   };
 
-  const handleFilePreview = (docId) => {
-    window.open(candidateApi.getDocumentUrl(candidateId, docId), '_blank');
+  const handleFilePreview = async (docId) => {
+    try {
+      const blob = await candidateApi.fetchDocumentBlob(candidateId, docId);
+      const blobUrl = URL.createObjectURL(blob);
+      window.open(blobUrl, '_blank', 'noopener,noreferrer');
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60 * 1000);
+    } catch (err) {
+      alert(err.message || 'Gagal membuka dokumen kandidat.');
+    }
   };
 
   const handleStageSubmit = async (stageNum, formData) => {

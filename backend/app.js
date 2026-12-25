@@ -2,6 +2,7 @@ require('./utils/envLoader');
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
 const path = require('path');
 const { initDb } = require('./db');
 
@@ -13,18 +14,43 @@ if (process.env.TRUST_PROXY) {
   app.set('trust proxy', parseInt(process.env.TRUST_PROXY, 10) || 1);
 }
 
-// Security headers. CSP is disabled because the SPA relies heavily on inline
-// styles; enable and tune it once the frontend is CSP-compatible.
-app.use(helmet({ contentSecurityPolicy: false }));
+// Compute allowed CORS origins before Helmet so CSP connect-src stays aligned.
+const allowedOrigins = (process.env.CORS_ORIGIN || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter((s) => Boolean(s) && (process.env.NODE_ENV !== 'production' || s !== '*'));
+
+// Security headers with Content-Security-Policy and opt-in HSTS/HTTPS upgrade.
+const forceHttps = process.env.FORCE_HTTPS === 'true';
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'"],
+      styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+      fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
+      imgSrc: ["'self'", 'data:', 'blob:'],
+      connectSrc: ["'self'", ...allowedOrigins],
+      frameSrc: ["'self'", 'blob:'],
+      objectSrc: ["'none'"],
+      frameAncestors: ["'none'"],
+      baseUri: ["'self'"],
+      formAction: ["'self'"],
+      upgradeInsecureRequests: forceHttps ? [] : null,
+    },
+  },
+  hsts: forceHttps ? { maxAge: 31536000, includeSubDomains: true } : false,
+}));
+
+app.use((req, res, next) => {
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self), payment=()');
+  next();
+});
 
 // CORS: restrict to configured origins. In production the frontend is served
 // same-origin by this server, so browser cross-origin access is blocked unless
 // CORS_ORIGIN explicitly lists allowed origins. Native mobile apps (no Origin)
 // are unaffected by CORS.
-const allowedOrigins = (process.env.CORS_ORIGIN || '')
-  .split(',')
-  .map((s) => s.trim())
-  .filter((s) => Boolean(s) && (process.env.NODE_ENV !== 'production' || s !== '*'));
 if (allowedOrigins.length > 0) {
   app.use(cors({
     origin(origin, callback) {
@@ -51,6 +77,18 @@ if (allowedOrigins.length > 0) {
 }
 
 app.use(express.json({ limit: '1mb' }));
+
+// Global API rate limiter (skipped in automated tests)
+if (process.env.NODE_ENV !== 'test') {
+  const globalApiLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 300,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, message: 'Terlalu banyak permintaan ke server. Silakan coba lagi sebentar.' },
+  });
+  app.use('/api', globalApiLimiter);
+}
 
 // Harden all /api responses against proxy/browser caching and referrer leaks
 app.use('/api', (req, res, next) => {

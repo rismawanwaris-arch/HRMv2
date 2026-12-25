@@ -27,8 +27,12 @@ services:
       - TRUST_PROXY=${TRUST_PROXY:-1}
       # Required on first-ever empty DB startup in production (min 12 chars).
       - ADMIN_INITIAL_PASSWORD=${ADMIN_INITIAL_PASSWORD:-}
-      # Strongly recommended: enables at-rest encryption of sensitive PII columns.
+      # Strongly recommended / REQUIRED in production unless ALLOW_PLAINTEXT_PII=true.
       - DATA_ENCRYPTION_KEY=${DATA_ENCRYPTION_KEY:-}
+      # Set to true only if you intentionally run production without DATA_ENCRYPTION_KEY (NOT recommended for internet exposure).
+      - ALLOW_PLAINTEXT_PII=${ALLOW_PLAINTEXT_PII:-false}
+      # Set to true when serving over HTTPS reverse proxy (enables HSTS & CSP upgrade-insecure-requests).
+      - FORCE_HTTPS=${FORCE_HTTPS:-false}
       # Optional: mobile app attestation key (X-Mobile-App-Key).
       - MOBILE_API_KEY=${MOBILE_API_KEY:-}
       # Optional: Google Gemini API Key for AI CV Parsing

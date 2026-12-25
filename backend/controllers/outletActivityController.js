@@ -424,15 +424,27 @@ exports.createVisit = async (req, res) => {
       ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length)
       : (parseInt(req.body.overall_score, 10) || 0);
 
-    // Photos handling from multer
+    // Photos handling from multer (strictly sanitize existing_photos to real files in outletPhotosDir)
     let photosList = [];
     if (req.files && Array.isArray(req.files) && req.files.length > 0) {
       photosList = req.files.map(f => f.filename);
     } else if (req.body.existing_photos) {
       try {
-        photosList = Array.isArray(req.body.existing_photos)
+        const rawList = Array.isArray(req.body.existing_photos)
           ? req.body.existing_photos
           : JSON.parse(req.body.existing_photos);
+        if (Array.isArray(rawList)) {
+          const rootDir = path.resolve(outletPhotosDir);
+          for (const item of rawList.slice(0, 5)) {
+            if (typeof item !== 'string') continue;
+            const safeName = path.basename(item.trim());
+            if (!/^[a-zA-Z0-9._-]+$/.test(safeName)) continue;
+            const resolved = path.resolve(rootDir, safeName);
+            if (resolved.startsWith(rootDir + path.sep) && fs.existsSync(resolved) && fs.lstatSync(resolved).isFile()) {
+              photosList.push(safeName);
+            }
+          }
+        }
       } catch (e) {}
     }
 
