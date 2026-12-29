@@ -99,7 +99,7 @@ export default function Discipline() {
   useEffect(() => { fetchAll(); }, [fetchAll]);
 
   useEffect(() => {
-    staffApi.getAll({ status: 'Active' }).then(r => { if (r.success) setEmployees(r.data); }).catch(() => {});
+    disciplineApi.getEmployees().then(r => { if (r.success) setEmployees(r.data); }).catch(() => {});
   }, []);
 
   const handleCreate = async (e) => {

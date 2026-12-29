@@ -354,6 +354,7 @@ export const branchApi = {
 };
 
 export const disciplineApi = {
+  getEmployees: () => api.get('/discipline/employees'),
   getAll: (params) => {
     const qs = buildQueryString(params);
     return api.get(`/discipline${qs ? '?' + qs : ''}`);
@@ -631,6 +632,7 @@ export const claimsApi = {
  * --- ATTENDANCE API ---
  */
 export const attendanceApi = {
+  getEmployees: () => api.get('/attendance/employees'),
   // Daily input
   getByDate: (params) => {
     const qs = buildQueryString(params);

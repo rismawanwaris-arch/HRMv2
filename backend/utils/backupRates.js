@@ -78,7 +78,8 @@ async function sumBackupDeduction(employeeId, startDate, endDate) {
     `SELECT COALESCE(SUM(rate_amount), 0) AS total, COUNT(*) AS shifts
      FROM attendance_backups
      WHERE replaced_employee_id = ? AND date BETWEEN ? AND ?
-       AND status IN ('Hadir', 'Telat') AND COALESCE(charge_replaced, 0) = 1`,
+       AND status IN ('Hadir', 'Telat') AND COALESCE(charge_replaced, 0) = 1
+       AND COALESCE(payment_source, 'payroll') = 'payroll'`,
     [employeeId, startDate, endDate]
   );
   return { total: Math.round(row?.total || 0), shifts: row?.shifts || 0 };

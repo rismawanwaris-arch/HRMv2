@@ -106,4 +106,55 @@ describe('Custom User Management & Dynamic Role Menu Permissions (RBAC)', () => 
     const delSystem = await masterApi.delete('/api/roles/master');
     assert.equal(delSystem.status, 400);
   });
+
+  it('Role with only absensi & disiplin can fetch PII-minimized employee options for backup & discipline while /api/staff remains 403', async () => {
+    const roleCode = 'adminhr_' + Date.now();
+    const createRole = await masterApi.post('/api/roles').send({
+      code: roleCode,
+      name: 'Admin HR Terbatas',
+      permissions: ['dashboard', 'absensi', 'disiplin'],
+    });
+    assert.equal(createRole.status, 201);
+
+    const empRes = await masterApi.post('/api/staff').send({
+      name: 'Karyawan Backup Test',
+      nik: '3201010101010001',
+      salary: 3500000,
+      bank_account: '1234567890',
+      employee_type: 'Frontliner',
+    });
+    assert.equal(empRes.status, 200);
+
+    const username = 'adminhr_user_' + Date.now();
+    const createUser = await masterApi.post('/api/admins').send({
+      username,
+      password: 'Password123!',
+      role: roleCode,
+    });
+    assert.equal(createUser.status, 200);
+    const userId = createUser.body.data.id;
+
+    const loginRes = await request(app).post('/api/login').send({ username, password: 'Password123!' });
+    assert.equal(loginRes.status, 200);
+    const hrApi = authed(loginRes.body.token);
+
+    // Full /api/staff must still be 403
+    assert.equal((await hrApi.get('/api/staff')).status, 403);
+
+    // Attendance & Discipline employee options succeed and redact all PII
+    for (const endpoint of ['/api/attendance/employees', '/api/discipline/employees']) {
+      const optRes = await hrApi.get(endpoint);
+      assert.equal(optRes.status, 200);
+      assert.equal(optRes.body.success, true);
+      const found = optRes.body.data.find((e) => e.id === empRes.body.employeeId);
+      assert.ok(found, `Expected employee in ${endpoint}`);
+      assert.equal(found.name, 'Karyawan Backup Test');
+      assert.equal('nik' in found, false);
+      assert.equal('salary' in found, false);
+      assert.equal('bank_account' in found, false);
+    }
+
+    assert.equal((await masterApi.delete(`/api/admins/${userId}`)).status, 200);
+    assert.equal((await masterApi.delete(`/api/roles/${roleCode}`)).status, 200);
+  });
 });

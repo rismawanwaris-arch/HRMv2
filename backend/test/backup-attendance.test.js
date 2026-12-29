@@ -1,9 +1,10 @@
-const { dbReady, login, authed } = require('./helpers');
+const { app, request, dbReady, login, authed } = require('./helpers');
 const { describe, it, before } = require('node:test');
 const assert = require('node:assert/strict');
 
 describe('Backup Attendance & Configurable Backup Rate Rules', () => {
   let api;
+  let adminToken;
   let bandungBranchId;
   let cimahiBranchId;
   let regEmpId;
@@ -12,8 +13,8 @@ describe('Backup Attendance & Configurable Backup Rate Rules', () => {
 
   before(async () => {
     await dbReady();
-    const token = await login('admin', 'admin123');
-    api = authed(token);
+    adminToken = await login('admin', 'admin123');
+    api = authed(adminToken);
 
     const b1 = await api.post('/api/branches').send({ code: 'BDG-BK1', name: 'Konter Bandung A', city: 'Bandung' });
     bandungBranchId = b1.body.data.id;
@@ -311,5 +312,63 @@ describe('Backup Attendance & Configurable Backup Rate Rules', () => {
     assert.deepEqual(cmh.backup_outlet_cash, { total: 85000, shifts: 1 });
     assert.equal(cmh.total_beban, cmh.gaji + cmh.sewa + cmh.operasional);
     assert.deepEqual(bdg.backup_outlet_cash, { total: 0, shifts: 0 });
+  });
+
+  it('warehouse report succeeds, toggleBackupCharge rejects outlet_cash, monthly & payroll exclude outlet_cash, and outlet report respects period range', async () => {
+    // 1. Warehouse report smoke test (must not throw ReferenceError: startDate is not defined)
+    const whBranch = await api.post('/api/branches').send({
+      code: 'GDG-BK1',
+      name: 'Gudang Backup Test',
+      city: 'Bandung',
+      location_type: 'Gudang',
+    });
+    assert.equal(whBranch.status, 200);
+    const whRep = await api.get('/api/financial/warehouse?period=2026-08');
+    assert.equal(whRep.status, 200);
+
+    // 2. toggleBackupCharge on outlet_cash session must return 400
+    const daily05 = await api.get('/api/attendance/daily?date=2026-08-05');
+    const cashSess = daily05.body.backup_sessions.find(
+      (s) => s.employee_id === regEmpId && s.payment_source === 'outlet_cash'
+    );
+    assert.ok(cashSess);
+    const toggleRes = await request(app)
+      .patch(`/api/attendance/backup/${cashSess.id}/charge`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ charge_replaced: true });
+    assert.equal(toggleRes.status, 400);
+
+    // 3. Monthly summary for 2026-08 excludes outlet_cash from backup_count, backup_amount, backup_extra_days
+    const monthly = await api.get('/api/attendance/monthly?period=2026-08');
+    assert.equal(monthly.status, 200);
+    const regRow = monthly.body.data.find((r) => r.id === regEmpId);
+    assert.ok(regRow);
+    assert.equal(regRow.backup_count, 1);
+    assert.equal(regRow.backup_amount, 85000);
+    assert.equal(regRow.backup_extra_days, 1);
+
+    // 4. Payroll generation for 2026-08 excludes outlet_cash from bonus_backup and backup_shift_count
+    const gen = await api.post('/api/payroll/periods/2026-08/generate').send({});
+    assert.equal(gen.status, 200);
+    const entriesRes = await api.get('/api/payroll/periods/2026-08/entries');
+    assert.equal(entriesRes.status, 200);
+    const regEntry = entriesRes.body.data.find((e) => e.employee_id === regEmpId);
+    assert.ok(regEntry);
+    assert.equal(regEntry.backup_shift_count, 1);
+    assert.equal(regEntry.bonus_backup, 85000);
+
+    // 5. Out-of-period outlet_cash backup (2026-08-29 belongs to 2026-09) must not appear in 2026-08 outlet report
+    const nextPeriodBkp = await api.post('/api/attendance/backup').send({
+      employee_id: regEmpId,
+      date: '2026-08-29',
+      shift: 'Pagi',
+      branch_id: cimahiBranchId,
+      payment_source: 'outlet_cash',
+    });
+    assert.equal(nextPeriodBkp.status, 201);
+    const rep08 = await api.get('/api/financial/outlet?period=2026-08');
+    assert.equal(rep08.status, 200);
+    const cmh08 = rep08.body.data.find((r) => r.branch_id === cimahiBranchId);
+    assert.deepEqual(cmh08.backup_outlet_cash, { total: 85000, shifts: 1 });
   });
 });

@@ -262,6 +262,7 @@ async function syncEmployeePeriod(employeeId, period, settings, rules) {
            AND ab.date = daily_attendance.date
            AND ab.status IN ('Hadir', 'Telat')
            AND COALESCE(ab.charge_replaced, 0) = 1
+           AND COALESCE(ab.payment_source, 'payroll') = 'payroll'
        ) THEN 1 END) AS days_absent,
        COUNT(CASE WHEN is_late = 1 THEN 1 END) AS late_count
      FROM daily_attendance

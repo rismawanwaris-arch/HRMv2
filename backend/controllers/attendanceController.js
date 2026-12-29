@@ -257,10 +257,13 @@ exports.toggleBackupCharge = async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
     const existing = await query.get(
-      'SELECT id, replaced_employee_id, date, charge_replaced FROM attendance_backups WHERE id = ?',
+      "SELECT id, replaced_employee_id, date, charge_replaced, COALESCE(payment_source, 'payroll') AS payment_source FROM attendance_backups WHERE id = ?",
       [id]
     );
     if (!existing) return res.status(404).json({ success: false, message: 'Data backup tidak ditemukan.' });
+    if (existing.payment_source === 'outlet_cash') {
+      return res.status(400).json({ success: false, message: 'Backup kas operasional outlet tidak dapat memotong gaji karyawan lain.' });
+    }
     if (!existing.replaced_employee_id) {
       return res.status(400).json({ success: false, message: 'Sesi backup ini tidak memiliki karyawan yang digantikan.' });
     }
@@ -455,12 +458,12 @@ exports.getMonthlySummary = async (req, res) => {
                + COUNT(CASE WHEN d.status = 'Cuti' THEN 1 END)
              ) AS effective_days,
              COUNT(CASE WHEN d.is_late = 1 THEN 1 END) AS late_count,
-             (SELECT COUNT(*) FROM attendance_backups ab WHERE ab.employee_id = e.id AND ab.date BETWEEN ? AND ? AND ab.status IN ('Hadir', 'Telat')) AS backup_count,
-             (SELECT COALESCE(SUM(ab.rate_amount), 0) FROM attendance_backups ab WHERE ab.employee_id = e.id AND ab.date BETWEEN ? AND ? AND ab.status IN ('Hadir', 'Telat')) AS backup_amount,
+             (SELECT COUNT(*) FROM attendance_backups ab WHERE ab.employee_id = e.id AND ab.date BETWEEN ? AND ? AND ab.status IN ('Hadir', 'Telat') AND COALESCE(ab.payment_source, 'payroll') = 'payroll') AS backup_count,
+             (SELECT COALESCE(SUM(ab.rate_amount), 0) FROM attendance_backups ab WHERE ab.employee_id = e.id AND ab.date BETWEEN ? AND ? AND ab.status IN ('Hadir', 'Telat') AND COALESCE(ab.payment_source, 'payroll') = 'payroll') AS backup_amount,
              (SELECT COUNT(*) FROM attendance_backups ab WHERE ab.replaced_employee_id = e.id AND ab.date BETWEEN ? AND ?) AS replaced_count,
-             (SELECT COUNT(*) FROM attendance_backups ab WHERE ab.replaced_employee_id = e.id AND ab.date BETWEEN ? AND ? AND ab.status IN ('Hadir', 'Telat') AND COALESCE(ab.charge_replaced, 0) = 1) AS replaced_charged_count,
-             (SELECT COALESCE(SUM(ab.rate_amount), 0) FROM attendance_backups ab WHERE ab.replaced_employee_id = e.id AND ab.date BETWEEN ? AND ? AND ab.status IN ('Hadir', 'Telat') AND COALESCE(ab.charge_replaced, 0) = 1) AS deduction_backup,
-             (SELECT COUNT(DISTINCT ab.date) FROM attendance_backups ab WHERE ab.employee_id = e.id AND ab.date BETWEEN ? AND ? AND ab.status IN ('Hadir', 'Telat')
+             (SELECT COUNT(*) FROM attendance_backups ab WHERE ab.replaced_employee_id = e.id AND ab.date BETWEEN ? AND ? AND ab.status IN ('Hadir', 'Telat') AND COALESCE(ab.charge_replaced, 0) = 1 AND COALESCE(ab.payment_source, 'payroll') = 'payroll') AS replaced_charged_count,
+             (SELECT COALESCE(SUM(ab.rate_amount), 0) FROM attendance_backups ab WHERE ab.replaced_employee_id = e.id AND ab.date BETWEEN ? AND ? AND ab.status IN ('Hadir', 'Telat') AND COALESCE(ab.charge_replaced, 0) = 1 AND COALESCE(ab.payment_source, 'payroll') = 'payroll') AS deduction_backup,
+             (SELECT COUNT(DISTINCT ab.date) FROM attendance_backups ab WHERE ab.employee_id = e.id AND ab.date BETWEEN ? AND ? AND ab.status IN ('Hadir', 'Telat') AND COALESCE(ab.payment_source, 'payroll') = 'payroll'
                AND NOT EXISTS (SELECT 1 FROM daily_attendance dd WHERE dd.employee_id = e.id AND dd.date = ab.date AND dd.status IN ('Hadir', 'Telat', 'Cuti'))) AS backup_extra_days,
              a.id AS record_id, a.days_absent, a.late_count AS rec_late_count,
              a.cash_advance, a.fake_money,

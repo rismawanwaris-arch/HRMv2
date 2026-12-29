@@ -682,25 +682,42 @@ function InputHarian({ branches }) {
                           {b.replaced_name ? (
                             <div>
                               <span style={{ fontWeight: 600 }}>{b.replaced_name}</span>
-                              <button
-                                type="button"
-                                onClick={() => handleToggleBackupCharge(b)}
-                                title="Klik untuk ubah: Potong gaji karyawan yang digantikan (Skema A) vs Ditanggung Kantor"
-                                style={{
-                                  marginLeft: '6px',
-                                  background: b.charge_replaced ? 'rgba(249,115,22,0.14)' : 'rgba(148,163,184,0.14)',
-                                  border: `1px solid ${b.charge_replaced ? 'rgba(249,115,22,0.3)' : 'rgba(148,163,184,0.3)'}`,
-                                  color: b.charge_replaced ? '#f97316' : 'var(--text-muted)',
-                                  padding: '1px 7px',
-                                  borderRadius: '6px',
-                                  fontSize: '10px',
-                                  fontWeight: 700,
-                                  cursor: 'pointer',
-                                  fontFamily: 'inherit',
-                                }}
-                              >
-                                {b.charge_replaced ? 'Potong Ybs' : 'Ditanggung Kantor'}
-                              </button>
+                              {b.payment_source === 'outlet_cash' ? (
+                                <span
+                                  style={{
+                                    marginLeft: '6px',
+                                    background: 'rgba(148,163,184,0.14)',
+                                    border: '1px solid rgba(148,163,184,0.3)',
+                                    color: 'var(--text-muted)',
+                                    padding: '1px 7px',
+                                    borderRadius: '6px',
+                                    fontSize: '10px',
+                                    fontWeight: 700,
+                                  }}
+                                >
+                                  Kas Outlet — tdk potong
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleBackupCharge(b)}
+                                  title="Klik untuk ubah: Potong gaji karyawan yang digantikan (Skema A) vs Ditanggung Kantor"
+                                  style={{
+                                    marginLeft: '6px',
+                                    background: b.charge_replaced ? 'rgba(249,115,22,0.14)' : 'rgba(148,163,184,0.14)',
+                                    border: `1px solid ${b.charge_replaced ? 'rgba(249,115,22,0.3)' : 'rgba(148,163,184,0.3)'}`,
+                                    color: b.charge_replaced ? '#f97316' : 'var(--text-muted)',
+                                    padding: '1px 7px',
+                                    borderRadius: '6px',
+                                    fontSize: '10px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                    fontFamily: 'inherit',
+                                  }}
+                                >
+                                  {b.charge_replaced ? 'Potong Ybs' : 'Ditanggung Kantor'}
+                                </button>
+                              )}
                               {b.replaced_status === 'Belum Absen' && (
                                 <div style={{ fontSize: '10.5px', color: '#f59e0b', fontWeight: 700 }}>
                                   ⚠ Belum ada status (isi Izin/Sakit/Libur/Tdk Hadir)

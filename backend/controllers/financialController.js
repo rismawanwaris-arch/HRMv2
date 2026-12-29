@@ -170,15 +170,6 @@ exports.getWarehouseReport = async (req, res) => {
         [branch.id, period]
       );
 
-      const bkpOutletRow = await query.get(
-        `SELECT COALESCE(SUM(rate_amount), 0) AS total, COUNT(*) AS shifts
-         FROM attendance_backups
-         WHERE branch_id = ? AND date BETWEEN ? AND ?
-           AND status IN ('Hadir', 'Telat')
-           AND payment_source = 'outlet_cash'`,
-        [branch.id, startDate, endDate]
-      );
-
       // Staff payroll expenses: total THP for employees in this warehouse branch
       const payrollRow = await query.get(
         `SELECT COALESCE(SUM(pe.take_home_pay), 0) AS total_gaji

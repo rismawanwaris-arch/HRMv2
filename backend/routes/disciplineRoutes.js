@@ -1,9 +1,11 @@
 const express = require('express');
 const router = express.Router();
 const ctrl = require('../controllers/disciplineController');
+const { getEmployeeOptions } = require('../controllers/attendanceController');
 const { uploadMiddleware } = require('../controllers/staffDocumentController');
 const { requireRole } = require('../middleware/roleCheck');
 
+router.get('/employees', getEmployeeOptions);
 router.get('/stats', ctrl.getStats);
 router.get('/', ctrl.getAll);
 router.post('/', (req, res, next) => {

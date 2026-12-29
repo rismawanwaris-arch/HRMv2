@@ -5,6 +5,9 @@ const { requireRole } = require('../middleware/roleCheck');
 
 const FINANCE = ['finance', 'master'];
 
+// PII-minimized active employee list for backup dropdown
+router.get('/employees', ctrl.getEmployeeOptions);
+
 // Daily attendance input
 router.get('/daily', ctrl.getByDate);
 router.put('/daily/:employeeId/:date', ctrl.upsertDaily);
