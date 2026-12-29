@@ -308,6 +308,11 @@ export default function LaporanKeuanganKonter() {
                             color: 'var(--text-primary)', fontSize: '14px', boxSizing: 'border-box',
                           }}
                         />
+                        {(row.backup_outlet_cash?.shifts || 0) > 0 && (
+                          <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '4px' }}>
+                            Ref. backup kas outlet: {row.backup_outlet_cash.shifts} shift ({fmt(row.backup_outlet_cash.total)})
+                          </div>
+                        )}
                       </div>
                       <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>Total Beban</span>

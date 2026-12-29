@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { attendanceApi, branchApi, staffApi } from '../services/api';
+import { attendanceApi, branchApi } from '../services/api';
 
 const fmt = (n) => n != null ? new Intl.NumberFormat('id-ID').format(n) : '0';
 
@@ -101,6 +101,8 @@ function InputHarian({ branches }) {
     shift: 'Siang',
     check_in_time: '',
     replaced_employee_id: '',
+    charge_replaced: false,
+    payment_source: 'payroll',
     notes: '',
   });
 
@@ -201,12 +203,13 @@ function InputHarian({ branches }) {
       check_in_time: '',
       replaced_employee_id: '',
       charge_replaced: false,
+      payment_source: 'payroll',
       notes: '',
     });
     setShowBackupModal(true);
     if (allStaff.length === 0) {
       try {
-        const res = await staffApi.getAll({ status: 'Active' });
+        const res = await attendanceApi.getEmployees();
         if (res.success) setAllStaff(res.data || []);
       } catch {}
     }
@@ -223,7 +226,10 @@ function InputHarian({ branches }) {
         branch_id: Number(backupForm.branch_id),
         check_in_time: backupForm.check_in_time || '',
         replaced_employee_id: backupForm.replaced_employee_id ? Number(backupForm.replaced_employee_id) : null,
-        charge_replaced: backupForm.replaced_employee_id ? Boolean(backupForm.charge_replaced) : false,
+        charge_replaced: backupForm.payment_source === 'outlet_cash'
+          ? false
+          : (backupForm.replaced_employee_id ? Boolean(backupForm.charge_replaced) : false),
+        payment_source: backupForm.payment_source || 'payroll',
         notes: backupForm.notes || '',
       });
       if (res.success) {
@@ -704,7 +710,16 @@ function InputHarian({ branches }) {
                           ) : <span style={{ color: 'var(--text-muted)' }}>—</span>}
                         </td>
                         <td style={{ textAlign: 'right', fontWeight: 700, color: '#10b981', fontVariantNumeric: 'tabular-nums' }}>
-                          Rp {fmt(b.rate_amount || 0)}
+                          <div>Rp {fmt(b.rate_amount || 0)}</div>
+                          {b.payment_source === 'outlet_cash' ? (
+                            <span style={{ display: 'inline-block', marginTop: '2px', background: 'rgba(16,185,129,0.14)', color: '#10b981', border: '1px solid rgba(16,185,129,0.3)', padding: '1px 6px', borderRadius: '6px', fontSize: '10px', fontWeight: 700 }}>
+                              Kas Outlet
+                            </span>
+                          ) : (
+                            <span style={{ display: 'inline-block', marginTop: '2px', background: 'rgba(59,130,246,0.12)', color: '#3b82f6', border: '1px solid rgba(59,130,246,0.25)', padding: '1px 6px', borderRadius: '6px', fontSize: '10px', fontWeight: 700 }}>
+                              Payroll
+                            </span>
+                          )}
                         </td>
                         <td style={{ textAlign: 'center' }}>
                           <button
@@ -767,6 +782,29 @@ function InputHarian({ branches }) {
                 </div>
               </div>
               <div>
+                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '4px' }}>Sumber Bayar Upah Backup</label>
+                <select
+                  style={{ ...inputS, width: '100%' }}
+                  value={backupForm.payment_source}
+                  onChange={e => {
+                    const nextSource = e.target.value;
+                    setBackupForm(p => ({
+                      ...p,
+                      payment_source: nextSource,
+                      charge_replaced: nextSource === 'outlet_cash' ? false : p.charge_replaced,
+                    }));
+                  }}
+                >
+                  <option value="payroll">Payroll Pusat (masuk slip gaji)</option>
+                  <option value="outlet_cash">Kas Operasional Outlet (dibayar cash di konter)</option>
+                </select>
+                {backupForm.payment_source === 'outlet_cash' && (
+                  <div style={{ fontSize: '11px', color: '#10b981', marginTop: '4px' }}>
+                    Tidak masuk slip gaji/payroll pusat dan tidak memotong gaji karyawan lain.
+                  </div>
+                )}
+              </div>
+              <div>
                 <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '4px' }}>Menggantikan Karyawan (Opsional)</label>
                 <select
                   style={{ ...inputS, width: '100%' }}
@@ -775,7 +813,7 @@ function InputHarian({ branches }) {
                     const nextId = e.target.value;
                     const targetRow = rows.find(r => String(r.id) === String(nextId));
                     const targetStatus = edits[Number(nextId)]?.status || targetRow?.status || '';
-                    const autoCharge = Boolean(nextId) && !['Libur', 'Cuti', 'Sakit'].includes(targetStatus);
+                    const autoCharge = backupForm.payment_source !== 'outlet_cash' && Boolean(nextId) && !['Libur', 'Cuti', 'Sakit'].includes(targetStatus);
                     setBackupForm(p => ({ ...p, replaced_employee_id: nextId, charge_replaced: autoCharge }));
                   }}
                 >
@@ -784,7 +822,7 @@ function InputHarian({ branches }) {
                     <option key={s.id} value={s.id}>{s.name} ({s.position || s.employee_type})</option>
                   ))}
                 </select>
-                {backupForm.replaced_employee_id && (
+                {backupForm.replaced_employee_id && backupForm.payment_source !== 'outlet_cash' && (
                   <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', marginTop: '8px', padding: '8px 10px', borderRadius: '8px', background: 'rgba(249,115,22,0.08)', border: '1px solid rgba(249,115,22,0.22)', cursor: 'pointer', fontSize: '12px' }}>
                     <input
                       type="checkbox"
