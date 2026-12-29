@@ -175,13 +175,19 @@ function InputHarian({ branches }) {
       delete next[empId];
       return next;
     });
+    const targetEmp = rows.find(r => r.id === empId);
+    const isCsEmp = Boolean(targetEmp?.is_cs);
     setEdits(p => {
       const cur = p[empId] || { shift: 'Pagi', check_in_time: '', status: 'Tidak Hadir', notes: '' };
       const updated = { ...cur, [field]: val };
       if (field === 'check_in_time' || field === 'shift') {
         updated.manual_status = false;
-        if (field === 'check_in_time' && !val && ['Hadir', 'Telat', 'Belum Absen'].includes(cur.status)) {
-          updated.status = 'Tidak Hadir';
+        if (field === 'check_in_time') {
+          if (!val && ['Hadir', 'Telat', 'Belum Absen'].includes(cur.status)) {
+            updated.status = 'Tidak Hadir';
+          } else if (val) {
+            updated.shift = detectRegularShiftFromTime(val, cur.shift, isCsEmp);
+          }
         }
       } else if (field === 'status') {
         if (['Tidak Hadir', 'Izin', 'Sakit', 'Cuti', 'Libur'].includes(val)) {
@@ -275,12 +281,12 @@ function InputHarian({ branches }) {
     ? allStaff.filter(s => String(s.branch_id) === String(backupForm.branch_id) && String(s.id) !== String(backupForm.employee_id))
     : [];
 
-  const handleSave = async (emp) => {
+  const handleSave = async (emp, overrideData = null) => {
     if (!date) {
       alert('Pilih tanggal terlebih dahulu.');
       return;
     }
-    const d = edits[emp.id] || {};
+    const d = overrideData || edits[emp.id] || {};
     setSaving(p => ({ ...p, [emp.id]: true }));
     try {
       const res = await attendanceApi.upsertDaily(emp.id, date, d);
@@ -400,14 +406,32 @@ function InputHarian({ branches }) {
         </td>
         <td>
           <input
-            type="time"
-            style={{ ...inputS, width: '100px', padding: '5px 8px' }}
+            type="text"
+            inputMode="numeric"
+            maxLength={5}
+            placeholder="HH:MM"
+            style={{ ...inputS, width: '92px', padding: '5px 8px', textAlign: 'center', fontVariantNumeric: 'tabular-nums' }}
             value={e.check_in_time || ''}
-            onChange={ev => set(emp.id, 'check_in_time', ev.target.value)}
+            onChange={ev => {
+              let v = ev.target.value.replace(/[^\d:]/g, '').slice(0, 5);
+              if (/^\d{4}$/.test(v)) v = `${v.slice(0, 2)}:${v.slice(2)}`;
+              set(emp.id, 'check_in_time', v);
+            }}
+            onBlur={ev => {
+              const norm = normalizeQuickTime(ev.target.value);
+              if (norm !== (e.check_in_time || '')) {
+                set(emp.id, 'check_in_time', norm);
+              }
+            }}
             onKeyDown={ev => {
               if (ev.key === 'Enter' && !isSaving) {
                 ev.preventDefault();
-                handleSave(emp);
+                const norm = normalizeQuickTime(e.check_in_time);
+                const nextShift = norm ? detectRegularShiftFromTime(norm, e.shift || 'Pagi', isCs) : (e.shift || 'Pagi');
+                if (norm !== (e.check_in_time || '')) {
+                  set(emp.id, 'check_in_time', norm);
+                }
+                handleSave(emp, { ...e, check_in_time: norm, shift: nextShift });
               }
             }}
           />
@@ -1792,6 +1816,45 @@ const TABS = [
   { id: 'harian', label: 'Input Harian' },
   { id: 'bulanan', label: 'Rekap Bulanan' },
 ];
+
+const normalizeQuickTime = (raw) => {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (/^\d{1,2}$/.test(s)) {
+    const h = parseInt(s, 10);
+    if (h >= 0 && h <= 23) return `${String(h).padStart(2, '0')}:00`;
+    return s;
+  }
+  if (/^\d{3}$/.test(s)) {
+    const h = parseInt(s[0], 10);
+    const m = parseInt(s.slice(1), 10);
+    if (h >= 0 && h <= 9 && m >= 0 && m <= 59) return `0${h}:${s.slice(1)}`;
+  }
+  if (/^\d{4}$/.test(s)) {
+    const h = parseInt(s.slice(0, 2), 10);
+    const m = parseInt(s.slice(2), 10);
+    if (h >= 0 && h <= 23 && m >= 0 && m <= 59) return `${s.slice(0, 2)}:${s.slice(2)}`;
+  }
+  const hm = s.match(/^(\d{1,2}):(\d{1,2})$/);
+  if (hm) {
+    const h = parseInt(hm[1], 10);
+    const m = parseInt(hm[2].padEnd(2, '0'), 10);
+    if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    }
+  }
+  return s;
+};
+
+const detectRegularShiftFromTime = (raw, currentShift, isCs) => {
+  if (isCs || currentShift === 'Fullday') return currentShift;
+  const s = String(raw || '').trim();
+  const m = s.match(/^(\d{2})(?::|$)/) || s.match(/^(\d):/);
+  if (!m) return currentShift;
+  const hour = parseInt(m[1], 10);
+  if (!Number.isFinite(hour) || hour < 0 || hour > 23) return currentShift;
+  return hour >= 12 ? 'Siang' : 'Pagi';
+};
 
 export default function AttendanceManagement() {
   const [activeTab, setActiveTab] = useState('harian');
