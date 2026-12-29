@@ -622,6 +622,7 @@ async function initDb() {
           is_late INTEGER DEFAULT 0,
           replaced_employee_id INTEGER REFERENCES employees(id),
           charge_replaced INTEGER NOT NULL DEFAULT 0,
+          payment_source TEXT NOT NULL DEFAULT 'payroll',
           rate_amount REAL NOT NULL DEFAULT 0,
           rate_rule_id INTEGER,
           notes TEXT,
@@ -1195,6 +1196,7 @@ async function initDb() {
       'ALTER TABLE payroll_entries ADD COLUMN backup_shift_count INTEGER DEFAULT 0',
       'ALTER TABLE payroll_entries ADD COLUMN deduction_backup REAL DEFAULT 0',
       'ALTER TABLE attendance_backups ADD COLUMN charge_replaced INTEGER DEFAULT 0',
+      "ALTER TABLE attendance_backups ADD COLUMN payment_source TEXT NOT NULL DEFAULT 'payroll'",
       'ALTER TABLE discipline_records ADD COLUMN document_id INTEGER REFERENCES employee_documents(id) ON DELETE SET NULL',
     ];
     for (const stmt of sunfishAlterColumns) {

@@ -15,6 +15,27 @@ const BACKUP_SHIFTS_REGULAR = ['Pagi', 'Siang'];
 const BACKUP_SHIFTS_CS = ['Pagi', 'Siang', 'Sore'];
 
 /**
+ * GET /api/attendance/employees (also reused by /api/discipline/employees)
+ * Returns PII-minimized active employee list for operational dropdowns (e.g. backup & discipline).
+ */
+exports.getEmployeeOptions = async (req, res) => {
+  try {
+    const rows = await query.all(
+      `SELECT e.id, e.name, e.position, e.employee_type, e.branch_id,
+              b.name AS branch_name, b.code AS branch_code
+       FROM employees e
+       LEFT JOIN branches b ON e.branch_id = b.id
+       WHERE e.status = 'Active'
+       ORDER BY e.name ASC`
+    );
+    res.json({ success: true, data: rows });
+  } catch (err) {
+    console.error('API Error (getEmployeeOptions):', err);
+    res.status(500).json({ success: false, message: 'Server error.' });
+  }
+};
+
+/**
  * GET /api/attendance/daily?date=YYYY-MM-DD[&branch_id=N]
  * Returns all active employees with their daily attendance record for the given date.
  */
@@ -59,7 +80,8 @@ exports.getByDate = async (req, res) => {
     // Backup sessions (employees working at this branch on loan from other branches)
     let backupSql = `
       SELECT ab.id, ab.employee_id, ab.date, ab.shift, ab.branch_id, ab.check_in_time, ab.status, ab.is_late,
-             ab.replaced_employee_id, ab.charge_replaced, ab.rate_amount, ab.notes,
+             ab.replaced_employee_id, ab.charge_replaced, COALESCE(ab.payment_source, 'payroll') AS payment_source,
+             ab.rate_amount, ab.notes,
              e.name AS employee_name, e.position, e.employee_type, e.branch_id AS home_branch_id,
              hb.name AS home_branch_name, hb.city AS home_branch_city,
              tb.name AS branch_name, tb.city AS branch_city,
@@ -188,7 +210,14 @@ exports.createBackup = async (req, res) => {
 
     const rule = await resolveBackupRate(branch, date);
     const rate = rule ? Math.round(rule.amount_per_shift || 0) : 0;
+    const paymentSource = req.body.payment_source !== undefined && req.body.payment_source !== null && String(req.body.payment_source).trim() !== ''
+      ? String(req.body.payment_source).trim()
+      : 'payroll';
+    if (!['payroll', 'outlet_cash'].includes(paymentSource)) {
+      return res.status(400).json({ success: false, message: "Sumber bayar harus 'payroll' atau 'outlet_cash'." });
+    }
     const chargeReplaced =
+      paymentSource === 'payroll' &&
       replacedId &&
       (req.body.charge_replaced === true || req.body.charge_replaced === 1 || req.body.charge_replaced === '1')
         ? 1
@@ -196,9 +225,9 @@ exports.createBackup = async (req, res) => {
 
     const result = await query.run(
       `INSERT INTO attendance_backups
-        (employee_id, date, shift, branch_id, check_in_time, status, is_late, replaced_employee_id, charge_replaced, rate_amount, rate_rule_id, notes, created_by)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      [employeeId, date, shift, branchId, cleanTime || null, status, isLate, replacedId, chargeReplaced, rate, rule ? rule.id : null, notes, req.user?.username || null]
+        (employee_id, date, shift, branch_id, check_in_time, status, is_late, replaced_employee_id, charge_replaced, payment_source, rate_amount, rate_rule_id, notes, created_by)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [employeeId, date, shift, branchId, cleanTime || null, status, isLate, replacedId, chargeReplaced, paymentSource, rate, rule ? rule.id : null, notes, req.user?.username || null]
     );
     if (replacedId && chargeReplaced === 1) {
       const startDay = parseInt(settings.payroll_period_start_day, 10) || 29;

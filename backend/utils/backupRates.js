@@ -45,7 +45,8 @@ async function sumBackupPay(employeeId, startDate, endDate) {
   const row = await query.get(
     `SELECT COALESCE(SUM(rate_amount), 0) AS total, COUNT(*) AS shifts
      FROM attendance_backups
-     WHERE employee_id = ? AND date BETWEEN ? AND ? AND status IN ('Hadir', 'Telat')`,
+     WHERE employee_id = ? AND date BETWEEN ? AND ? AND status IN ('Hadir', 'Telat')
+       AND COALESCE(payment_source, 'payroll') = 'payroll'`,
     [employeeId, startDate, endDate]
   );
   return { total: Math.round(row?.total || 0), shifts: row?.shifts || 0 };
@@ -59,6 +60,7 @@ async function getBackupExtraDays(employeeId, startDate, endDate) {
     `SELECT COUNT(DISTINCT ab.date) AS days
      FROM attendance_backups ab
      WHERE ab.employee_id = ? AND ab.date BETWEEN ? AND ? AND ab.status IN ('Hadir', 'Telat')
+       AND COALESCE(ab.payment_source, 'payroll') = 'payroll'
        AND NOT EXISTS (
          SELECT 1 FROM daily_attendance dd
          WHERE dd.employee_id = ab.employee_id AND dd.date = ab.date AND dd.status IN ('Hadir', 'Telat', 'Cuti')

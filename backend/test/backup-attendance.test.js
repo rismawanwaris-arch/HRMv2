@@ -240,4 +240,57 @@ describe('Backup Attendance & Configurable Backup Rate Rules', () => {
     assert.equal(entry.deduction_absent, 0);
     assert.equal(entry.take_home_pay, 2500000 - expectedRate);
   });
+
+  it('outlet_cash backup rejects invalid payment_source, forces charge_replaced=0, and excludes from sumBackupPay & getBackupExtraDays', async () => {
+    const { sumBackupPay, getBackupExtraDays } = require('../utils/backupRates');
+
+    const bad = await api.post('/api/attendance/backup').send({
+      employee_id: regEmpId,
+      date: '2026-08-05',
+      shift: 'Pagi',
+      branch_id: cimahiBranchId,
+      payment_source: 'invalid',
+    });
+    assert.equal(bad.status, 400);
+
+    // outlet_cash with replaced_employee_id + charge_replaced=true must force charge_replaced=0
+    const cashBkp = await api.post('/api/attendance/backup').send({
+      employee_id: regEmpId,
+      date: '2026-08-05',
+      shift: 'Pagi',
+      branch_id: cimahiBranchId,
+      check_in_time: '06:20',
+      replaced_employee_id: replacedEmpId,
+      charge_replaced: true,
+      payment_source: 'outlet_cash',
+    });
+    assert.equal(cashBkp.status, 201);
+    assert.equal(cashBkp.body.data.payment_source, 'outlet_cash');
+    assert.equal(cashBkp.body.data.charge_replaced, 0);
+
+    // GET /api/attendance/daily includes payment_source on backup_sessions
+    const daily = await api.get('/api/attendance/daily?date=2026-08-05');
+    assert.equal(daily.status, 200);
+    const sess = daily.body.backup_sessions.find((s) => s.id === cashBkp.body.data.id);
+    assert.ok(sess);
+    assert.equal(sess.payment_source, 'outlet_cash');
+
+    // Add a regular payroll backup on 2026-08-06 (also no daily_attendance on 2026-08-05 or 2026-08-06)
+    const payrollBkp = await api.post('/api/attendance/backup').send({
+      employee_id: regEmpId,
+      date: '2026-08-06',
+      shift: 'Siang',
+      branch_id: cimahiBranchId,
+      check_in_time: '14:20',
+    });
+    assert.equal(payrollBkp.status, 201);
+    assert.equal(payrollBkp.body.data.payment_source, 'payroll');
+
+    const pay = await sumBackupPay(regEmpId, '2026-08-01', '2026-08-31');
+    assert.equal(pay.shifts, 1);
+    assert.equal(pay.total, 85000);
+
+    const extraDays = await getBackupExtraDays(regEmpId, '2026-08-01', '2026-08-31');
+    assert.equal(extraDays, 1);
+  });
 });
