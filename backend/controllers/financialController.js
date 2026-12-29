@@ -1,4 +1,6 @@
 const { query } = require('../db');
+const { getPeriodDateRange } = require('../utils/payrollCalc');
+const { getSettings } = require('../utils/attendanceSync');
 
 /**
  * GET /api/financial/outlet?period=YYYY-MM
@@ -17,6 +19,11 @@ exports.getOutletReport = async (req, res) => {
     const branches = await query.all(
       "SELECT id, code, name, rent_amount FROM branches WHERE status = 'Active' AND location_type = 'Konter' ORDER BY name ASC"
     );
+
+    const periodSettings = await getSettings();
+    const startDay = parseInt(periodSettings.payroll_period_start_day, 10) || 29;
+    const endDay = parseInt(periodSettings.payroll_period_end_day, 10) || 28;
+    const { startDate, endDate } = getPeriodDateRange(period, startDay, endDay);
 
     const results = [];
     for (const branch of branches) {
@@ -40,6 +47,15 @@ exports.getOutletReport = async (req, res) => {
         [branch.id, period]
       );
 
+      const bkpOutletRow = await query.get(
+        `SELECT COALESCE(SUM(rate_amount), 0) AS total, COUNT(*) AS shifts
+         FROM attendance_backups
+         WHERE branch_id = ? AND date BETWEEN ? AND ?
+           AND status IN ('Hadir', 'Telat')
+           AND payment_source = 'outlet_cash'`,
+        [branch.id, startDate, endDate]
+      );
+
       const penjualan = fin ? (fin.penjualan || 0) : 0;
       const pendapatan_asben = asbenRow ? (asbenRow.total_asben || 0) : 0;
       const total_pendapatan = penjualan + pendapatan_asben;
@@ -60,6 +76,10 @@ exports.getOutletReport = async (req, res) => {
         gaji,
         sewa,
         operasional,
+        backup_outlet_cash: {
+          total: Math.round(bkpOutletRow?.total || 0),
+          shifts: bkpOutletRow?.shifts || 0,
+        },
         total_beban,
         laba_rugi,
         notes: fin ? fin.notes : null,
@@ -148,6 +168,15 @@ exports.getWarehouseReport = async (req, res) => {
          JOIN employees e ON ar.employee_id = e.id
          WHERE e.branch_id = ? AND ar.period = ?`,
         [branch.id, period]
+      );
+
+      const bkpOutletRow = await query.get(
+        `SELECT COALESCE(SUM(rate_amount), 0) AS total, COUNT(*) AS shifts
+         FROM attendance_backups
+         WHERE branch_id = ? AND date BETWEEN ? AND ?
+           AND status IN ('Hadir', 'Telat')
+           AND payment_source = 'outlet_cash'`,
+        [branch.id, startDate, endDate]
       );
 
       // Staff payroll expenses: total THP for employees in this warehouse branch

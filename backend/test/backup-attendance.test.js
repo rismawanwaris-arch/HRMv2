@@ -293,4 +293,23 @@ describe('Backup Attendance & Configurable Backup Rate Rules', () => {
     const extraDays = await getBackupExtraDays(regEmpId, '2026-08-01', '2026-08-31');
     assert.equal(extraDays, 1);
   });
+
+  it('GET /api/financial/outlet returns backup_outlet_cash reference without adding to total_beban', async () => {
+    // Upsert manual operasional 500000 on Cimahi B for 2026-08
+    const up = await api.put(`/api/financial/outlet/${cimahiBranchId}/2026-08`).send({
+      penjualan: 2000000,
+      operasional: 500000,
+    });
+    assert.equal(up.status, 200);
+
+    const rep = await api.get('/api/financial/outlet?period=2026-08');
+    assert.equal(rep.status, 200);
+    const cmh = rep.body.data.find((r) => r.branch_id === cimahiBranchId);
+    const bdg = rep.body.data.find((r) => r.branch_id === bandungBranchId);
+    assert.ok(cmh);
+    assert.ok(bdg);
+    assert.deepEqual(cmh.backup_outlet_cash, { total: 85000, shifts: 1 });
+    assert.equal(cmh.total_beban, cmh.gaji + cmh.sewa + cmh.operasional);
+    assert.deepEqual(bdg.backup_outlet_cash, { total: 0, shifts: 0 });
+  });
 });
