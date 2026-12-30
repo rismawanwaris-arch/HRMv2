@@ -152,8 +152,11 @@ function InputHarian({ branches }) {
         const init = {};
         for (const r of (res.data || [])) {
           const isStaffRow = Boolean(r.is_staff) && !Boolean(r.is_cs);
+          const normalizedShift = isStaffRow
+            ? (r.shift === 'Fullday' ? 'Fullday' : 'Staff')
+            : (r.shift || 'Pagi');
           init[r.id] = {
-            shift: r.shift || (isStaffRow ? 'Staff' : 'Pagi'),
+            shift: normalizedShift,
             check_in_time: r.check_in_time || '',
             status: r.status === 'Belum Absen' ? 'Tidak Hadir' : r.status,
             notes: r.notes || '',
@@ -281,6 +284,7 @@ function InputHarian({ branches }) {
   const selectedBackupEmp = allStaff.find(s => String(s.id) === String(backupForm.employee_id));
   const selectedBackupIsCs = selectedBackupEmp && (
     /\bcs\b|c[ou]st[uo]mer\s*service/i.test(String(selectedBackupEmp.position || '')) ||
+    /^cs$/i.test(String(selectedBackupEmp.branch_name || '')) ||
     /^cs$/i.test(String(selectedBackupEmp.employee_type || ''))
   );
   const replacedCandidates = backupForm.branch_id
@@ -982,11 +986,11 @@ function timeToMinutes(hhmm) {
 
 function getLateMinutes(row, isCs, cutoffs, csCutoffs, isStaff = false, staffCutoff = '08:00') {
   if (row.status !== 'Telat' || !row.check_in_time) return 0;
-  const cutoff = isCs
+  const cutoff = row.effective_cutoff || (isCs
     ? (row.shift === 'Sore' ? csCutoffs.sore : row.shift === 'Siang' ? csCutoffs.siang : csCutoffs.pagi)
     : isStaff
       ? staffCutoff
-      : (row.shift === 'Siang' ? cutoffs.siang : cutoffs.pagi);
+      : (row.shift === 'Siang' ? cutoffs.siang : cutoffs.pagi));
   const inMin = timeToMinutes(row.check_in_time);
   const cutMin = timeToMinutes(cutoff);
   if (inMin === null || cutMin === null || inMin <= cutMin) return 0;

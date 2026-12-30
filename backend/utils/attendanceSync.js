@@ -132,78 +132,40 @@ async function resolveEffectiveSchedule(dateStr, settings = {}) {
     cutoff: staffStart,
   };
 
-  // 1. Check Special Date schedule (highest priority)
+  // 1. Determine day-of-week baseline (Sunday > Saturday Staff > Normal)
+  let dayRegular = baseRegular;
+  let dayCs = baseCs;
+  let dayStaff = baseStaff;
+  let daySchedule = {
+    type: 'normal',
+    label: 'Jadwal Normal (Senin–Sabtu)',
+    name: 'Normal',
+    target_group: 'all',
+    is_free_late: false,
+    notes: '',
+  };
+
   if (dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
-    const special = await query.get(
-      'SELECT * FROM special_work_schedules WHERE date = ? AND is_active = 1',
-      [dateStr]
-    );
-    if (special) {
-      const target = special.target_group || 'all';
-      const applyRegular = target === 'all' || target === 'regular';
-      const applyCs = target === 'all' || target === 'cs';
-      const applyStaff = target === 'all' || target === 'staff';
-
-      const regular = applyRegular
-        ? {
-            pagi: normalizeTimeHHMM(special.shift_pagi_cutoff) || baseRegular.pagi,
-            siang: normalizeTimeHHMM(special.shift_siang_cutoff) || baseRegular.siang,
-          }
-        : baseRegular;
-
-      const cs = applyCs
-        ? {
-            Pagi: {
-              start: normalizeTimeHHMM(special.cs_shift_pagi_start) || baseCs.Pagi.start,
-              end: normalizeTimeHHMM(special.cs_shift_pagi_end) || baseCs.Pagi.end,
-              cutoff: normalizeTimeHHMM(special.cs_shift_pagi_start) || baseCs.Pagi.cutoff,
-            },
-            Siang: {
-              start: normalizeTimeHHMM(special.cs_shift_siang_start) || baseCs.Siang.start,
-              end: normalizeTimeHHMM(special.cs_shift_siang_end) || baseCs.Siang.end,
-              cutoff: normalizeTimeHHMM(special.cs_shift_siang_start) || baseCs.Siang.cutoff,
-            },
-            Sore: {
-              start: normalizeTimeHHMM(special.cs_shift_sore_start) || baseCs.Sore.start,
-              end: normalizeTimeHHMM(special.cs_shift_sore_end) || baseCs.Sore.end,
-              cutoff: normalizeTimeHHMM(special.cs_shift_sore_start) || baseCs.Sore.cutoff,
-            },
-          }
-        : baseCs;
-
-      const staff = applyStaff
-        ? {
-            start: normalizeTimeHHMM(special.staff_shift_start) || baseStaff.start,
-            end: normalizeTimeHHMM(special.staff_shift_end) || baseStaff.end,
-            cutoff: normalizeTimeHHMM(special.staff_shift_start) || baseStaff.cutoff,
-          }
-        : baseStaff;
-
-      return {
-        type: 'special',
-        label: `Tanggal Spesial: ${special.name}`,
-        name: special.name,
-        target_group: target,
-        is_free_late: Boolean(special.is_free_late),
-        notes: special.notes || '',
-        regular,
-        cs,
-        staff,
-      };
-    }
-
-    // 2. Check Sunday custom schedule
     const sundayEnabled = settings.sunday_shift_enabled === '1' || settings.sunday_shift_enabled === true;
+    const staffSatEnabled =
+      settings.staff_saturday_enabled === undefined ||
+      settings.staff_saturday_enabled === null ||
+      settings.staff_saturday_enabled === '' ||
+      settings.staff_saturday_enabled === '1' ||
+      settings.staff_saturday_enabled === 1 ||
+      settings.staff_saturday_enabled === true ||
+      settings.staff_saturday_enabled === 'true';
+
     if (sundayEnabled && isSundayDate(dateStr)) {
       const scope = settings.sunday_shift_scope || 'all';
       const activeMonth = String(settings.sunday_shift_month || '').trim();
       const monthMatches = scope !== 'month' || !activeMonth || dateStr.startsWith(activeMonth);
       if (monthMatches) {
-        const regular = {
+        dayRegular = {
           pagi: normalizeTimeHHMM(settings.sunday_shift_pagi_cutoff) || baseRegular.pagi,
           siang: normalizeTimeHHMM(settings.sunday_shift_siang_cutoff) || baseRegular.siang,
         };
-        const cs = {
+        dayCs = {
           Pagi: {
             start: normalizeTimeHHMM(settings.sunday_cs_pagi_start) || baseCs.Pagi.start,
             end: normalizeTimeHHMM(settings.sunday_cs_pagi_end) || baseCs.Pagi.end,
@@ -222,12 +184,12 @@ async function resolveEffectiveSchedule(dateStr, settings = {}) {
         };
         const sunStaffStart = normalizeTimeHHMM(settings.sunday_staff_start) || baseStaff.start;
         const sunStaffEnd = normalizeTimeHHMM(settings.sunday_staff_end) || baseStaff.end;
-        const staff = {
+        dayStaff = {
           start: sunStaffStart,
           end: sunStaffEnd,
           cutoff: sunStaffStart,
         };
-        return {
+        daySchedule = {
           type: 'sunday',
           label: scope === 'month' && activeMonth
             ? `Jadwal Khusus Hari Minggu (Bulan ${activeMonth})`
@@ -236,43 +198,92 @@ async function resolveEffectiveSchedule(dateStr, settings = {}) {
           target_group: 'all',
           is_free_late: false,
           notes: '',
-          regular,
-          cs,
-          staff,
         };
       }
-    }
-
-    // 3. Check Saturday Staff schedule (enabled by default unless explicitly '0')
-    const staffSatEnabled =
-      settings.staff_saturday_enabled === undefined ||
-      settings.staff_saturday_enabled === null ||
-      settings.staff_saturday_enabled === '' ||
-      settings.staff_saturday_enabled === '1' ||
-      settings.staff_saturday_enabled === true ||
-      settings.staff_saturday_enabled === 'true';
-    if (staffSatEnabled && isSaturdayDate(dateStr)) {
+    } else if (staffSatEnabled && isSaturdayDate(dateStr)) {
       const satStart = normalizeTimeHHMM(settings.staff_saturday_start) || '09:00';
       const satEnd = normalizeTimeHHMM(settings.staff_saturday_end) || '16:00';
-      return {
+      dayStaff = {
+        start: satStart,
+        end: satEnd,
+        cutoff: satStart,
+      };
+      daySchedule = {
         type: 'saturday_staff',
         label: 'Jadwal Hari Sabtu (Staff)',
         name: 'Sabtu Staff',
         target_group: 'staff',
         is_free_late: false,
         notes: '',
-        regular: baseRegular,
-        cs: baseCs,
-        staff: {
-          start: satStart,
-          end: satEnd,
-          cutoff: satStart,
-        },
+      };
+    }
+
+    // 2. Overlay Special Date schedule (highest priority, only targeted groups)
+    const special = await query.get(
+      'SELECT * FROM special_work_schedules WHERE date = ? AND is_active = 1',
+      [dateStr]
+    );
+    if (special) {
+      const target = special.target_group || 'all';
+      const applyRegular = target === 'all' || target === 'regular';
+      const applyCs = target === 'all' || target === 'cs';
+      const applyStaff = target === 'all' || target === 'staff';
+
+      const regular = applyRegular
+        ? {
+            pagi: normalizeTimeHHMM(special.shift_pagi_cutoff) || dayRegular.pagi,
+            siang: normalizeTimeHHMM(special.shift_siang_cutoff) || dayRegular.siang,
+          }
+        : dayRegular;
+
+      const cs = applyCs
+        ? {
+            Pagi: {
+              start: normalizeTimeHHMM(special.cs_shift_pagi_start) || dayCs.Pagi.start,
+              end: normalizeTimeHHMM(special.cs_shift_pagi_end) || dayCs.Pagi.end,
+              cutoff: normalizeTimeHHMM(special.cs_shift_pagi_start) || dayCs.Pagi.cutoff,
+            },
+            Siang: {
+              start: normalizeTimeHHMM(special.cs_shift_siang_start) || dayCs.Siang.start,
+              end: normalizeTimeHHMM(special.cs_shift_siang_end) || dayCs.Siang.end,
+              cutoff: normalizeTimeHHMM(special.cs_shift_siang_start) || dayCs.Siang.cutoff,
+            },
+            Sore: {
+              start: normalizeTimeHHMM(special.cs_shift_sore_start) || dayCs.Sore.start,
+              end: normalizeTimeHHMM(special.cs_shift_sore_end) || dayCs.Sore.end,
+              cutoff: normalizeTimeHHMM(special.cs_shift_sore_start) || dayCs.Sore.cutoff,
+            },
+          }
+        : dayCs;
+
+      const staff = applyStaff
+        ? {
+            start: normalizeTimeHHMM(special.staff_shift_start) || dayStaff.start,
+            end: normalizeTimeHHMM(special.staff_shift_end) || dayStaff.end,
+            cutoff: normalizeTimeHHMM(special.staff_shift_start) || dayStaff.cutoff,
+          }
+        : dayStaff;
+
+      return {
+        type: 'special',
+        label: `Tanggal Spesial: ${special.name}`,
+        name: special.name,
+        target_group: target,
+        is_free_late: Boolean(special.is_free_late),
+        notes: special.notes || '',
+        regular,
+        cs,
+        staff,
       };
     }
   }
 
-  // 4. Default Normal (Senin–Sabtu)
+  return {
+    ...daySchedule,
+    regular: dayRegular,
+    cs: dayCs,
+    staff: dayStaff,
+  };
   return {
     type: 'normal',
     label: 'Jadwal Normal (Senin–Sabtu)',

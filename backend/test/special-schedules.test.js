@@ -437,4 +437,75 @@ describe('Sunday & Special Date Custom Work Schedules', () => {
     assert.ok(md.body.data.staff_shift_schedule.end);
     assert.ok(md.body.data.staff_shift_schedule.cutoff);
   });
+
+  it('Review Focus fixes: CS-only Special Date on Saturday preserves Staff 09:00, PUT special-schedules validates staff time, daily-detail returns staff_schedule & effective_cutoff, Staff shift & backup overlap', async () => {
+    const eStaff2 = await api.post('/api/staff').send({
+      name: 'Rina Staff Ops',
+      branch_id: branchId,
+      position: 'Operasional',
+      employee_type: 'Staff',
+      salary: 4000000,
+    });
+    assert.equal(eStaff2.status, 200);
+    const staff2Id = eStaff2.body.employeeId;
+
+    // 1. CS-only Special Date on Saturday 2026-12-26 must NOT drop Staff Saturday 09:00 cutoff
+    const csSatSpecial = await api.post('/api/settings/special-schedules').send({
+      date: '2026-12-26',
+      name: 'CS Special Sabtu',
+      target_group: 'cs',
+      cs_shift_pagi_start: '09:30',
+      cs_shift_pagi_end: '14:00',
+    });
+    assert.equal(csSatSpecial.status, 201);
+    const specId = csSatSpecial.body.data.id;
+
+    try {
+      const satStaffRes = await api.put(`/api/attendance/daily/${staff2Id}/2026-12-26`).send({
+        shift: 'Staff',
+        check_in_time: '08:45',
+      });
+      assert.equal(satStaffRes.status, 200);
+      assert.equal(satStaffRes.body.data.status, 'Hadir');
+      assert.equal(satStaffRes.body.data.is_late, 0);
+
+      // PUT /api/settings/special-schedules/:id rejects invalid staff_shift_start
+      const badPut = await api.put(`/api/settings/special-schedules/${specId}`).send({
+        staff_shift_start: '25:99',
+      });
+      assert.equal(badPut.status, 400);
+    } finally {
+      await api.delete(`/api/settings/special-schedules/${specId}`);
+    }
+
+    // 2. Mobile check-in for Staff accepts shift='Staff' without coercing to 'Pagi'
+    const mobStaffShift = await api.post('/api/mobile/attendance/checkin').send({
+      employee_id: staff2Id,
+      shift: 'Staff',
+      date: '2026-12-23',
+      check_in_time: '08:15',
+    });
+    assert.equal(mobStaffShift.status, 200);
+    assert.equal(mobStaffShift.body.data.shift, 'Staff');
+    assert.equal(mobStaffShift.body.data.status, 'Telat');
+
+    // 3. Staff working shift='Staff' (08:00-16:00) on 2026-12-23 cannot double-book Pagi backup same day
+    const b2 = await api.post('/api/branches').send({ code: 'BDG-STF2', name: 'Konter Bandung Staff2', city: 'Bandung' });
+    const otherBranchId = b2.body.data.id;
+    const overlapBkp = await api.post('/api/attendance/backup').send({
+      employee_id: staff2Id,
+      date: '2026-12-23',
+      shift: 'Pagi',
+      branch_id: otherBranchId,
+    });
+    assert.equal(overlapBkp.status, 409);
+
+    // 4. GET /api/attendance/daily-detail/:employeeId returns staff_schedule and per-date effective_cutoff
+    const detail = await api.get(`/api/attendance/daily-detail/${staff2Id}?period=2026-12`);
+    assert.equal(detail.status, 200);
+    assert.ok(detail.body.staff_schedule);
+    const satRow = detail.body.data.find((d) => d.date === '2026-12-26');
+    assert.ok(satRow);
+    assert.equal(satRow.effective_cutoff, '09:00');
+  });
 });

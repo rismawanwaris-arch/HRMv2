@@ -106,8 +106,8 @@ exports.getByDate = async (req, res) => {
     const backupRows = await query.all(backupSql, backupParams);
     const backupSessions = backupRows.map(b => ({
       ...b,
-      is_cs: isCsEmployee({ position: b.position, employee_type: b.employee_type }),
-      is_staff: isStaffEmployee({ position: b.position, employee_type: b.employee_type }),
+      is_cs: isCsEmployee({ position: b.position, employee_type: b.employee_type, branch_name: b.home_branch_name }),
+      is_staff: isStaffEmployee({ position: b.position, employee_type: b.employee_type, branch_name: b.home_branch_name }),
       replaced_status: b.replaced_employee_id ? (b.replaced_status || 'Belum Absen') : null,
     }));
 
@@ -178,7 +178,12 @@ exports.createBackup = async (req, res) => {
       "SELECT shift, status FROM daily_attendance WHERE employee_id = ? AND date = ? AND status IN ('Hadir', 'Telat')",
       [employeeId, date]
     );
-    if (ownSameDay && (ownSameDay.shift === shift || ownSameDay.shift === 'Fullday')) {
+    if (
+      ownSameDay &&
+      (ownSameDay.shift === shift ||
+        ownSameDay.shift === 'Fullday' ||
+        (ownSameDay.shift === 'Staff' && (shift === 'Pagi' || shift === 'Siang')))
+    ) {
       return res.status(409).json({
         success: false,
         message: `${emp.name} sudah tercatat masuk pada shift ${ownSameDay.shift} tanggal ${date}. Pilih shift lain untuk backup.`,
@@ -554,12 +559,28 @@ exports.getEmployeeDailyDetail = async (req, res) => {
        ORDER BY ab.date ASC, ab.shift ASC`,
       [employeeId, startDate, endDate]
     );
+    const enrichedRows = [];
+    for (const r of rows) {
+      const eff = await resolveEffectiveSchedule(r.date, settings);
+      let effectiveCutoff = eff.regular.pagi;
+      if (isCs) {
+        effectiveCutoff = r.shift === 'Sore' ? eff.cs.Sore.cutoff : r.shift === 'Siang' ? eff.cs.Siang.cutoff : eff.cs.Pagi.cutoff;
+      } else if (isStaff) {
+        effectiveCutoff = eff.staff.cutoff;
+      } else if (r.shift === 'Siang') {
+        effectiveCutoff = eff.regular.siang;
+      }
+      enrichedRows.push({ ...r, effective_cutoff: effectiveCutoff });
+    }
+    const staffStart = normalizeTimeHHMM(settings.staff_shift_start) || '08:00';
+    const staffEnd = normalizeTimeHHMM(settings.staff_shift_end) || '16:00';
     res.json({
       success: true,
-      data: rows,
+      data: enrichedRows,
       backups,
       is_cs: isCs,
       is_staff: isStaff,
+      staff_schedule: { start: staffStart, end: staffEnd, cutoff: staffStart },
       period_range: { startDate, endDate, label: getPeriodLabel(period, startDay, endDay) },
       cutoffs: {
         pagi: normalizeTimeHHMM(settings.shift_pagi_cutoff) || '06:30',

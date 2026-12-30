@@ -145,7 +145,8 @@ exports.getMasterData = async (req, res) => {
     const dropdowns = await getDropdownOptions();
 
     const csSchedules = getCsSchedules(settings);
-    const effective = await resolveEffectiveSchedule(getTodayDateStr(), settings);
+    const staffStart = normalizeTimeHHMM(settings.staff_shift_start) || '08:00';
+    const staffEnd = normalizeTimeHHMM(settings.staff_shift_end) || '16:00';
     res.json({
       success: true,
       data: {
@@ -171,7 +172,11 @@ exports.getMasterData = async (req, res) => {
           sore: csSchedules.Sore.cutoff,
         },
         cs_shift_schedules: csSchedules,
-        staff_shift_schedule: effective.staff,
+        staff_shift_schedule: {
+          start: staffStart,
+          end: staffEnd,
+          cutoff: staffStart,
+        },
       }
     });
   } catch (error) {
@@ -949,7 +954,9 @@ exports.checkInAttendance = async (req, res) => {
     const rawShift = String(req.body.shift || 'Pagi').trim();
     const shift = isCs
       ? (['Pagi', 'Siang', 'Sore', 'Fullday'].includes(rawShift) ? rawShift : 'Pagi')
-      : (['Pagi', 'Siang', 'Fullday'].includes(rawShift) ? rawShift : 'Pagi');
+      : isStaff
+        ? (['Staff', 'Pagi', 'Siang', 'Fullday'].includes(rawShift) ? rawShift : 'Staff')
+        : (['Pagi', 'Siang', 'Fullday'].includes(rawShift) ? rawShift : 'Pagi');
     const notes = sanitizeText(req.body.notes, 300);
     const photoFilename = req.file ? req.file.filename : null;
 
