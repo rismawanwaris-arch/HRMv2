@@ -57,21 +57,35 @@ function isCsEmployee(emp) {
   const pos = String(emp.position || '').trim();
   const branch = String(emp.branch_name || '').trim();
   const empType = String(emp.employee_type || '').trim();
-  if (/^cs$/i.test(pos) || /\bcs\b/i.test(pos) || /customer\s*service/i.test(pos)) return true;
+  if (/^cs$/i.test(pos) || /\bcs\b/i.test(pos) || /c[ou]st[uo]mer\s*service/i.test(pos)) return true;
   if (/^cs$/i.test(branch)) return true;
   if (/^cs$/i.test(empType)) return true;
   return false;
 }
 
 /**
- * Get the late cutoff HH:MM for a given shift and employee type (CS vs regular).
+ * Determine whether an employee is a non-CS Staff employee.
+ * CS employees (matched by isCsEmployee) must never be detected as Staff
+ * even if their employee_type is 'Staff'.
  */
-function getShiftCutoff(shift, settings = {}, isCs = false) {
+function isStaffEmployee(emp) {
+  if (!emp) return false;
+  if (isCsEmployee(emp)) return false;
+  return /^staff$/i.test(String(emp.employee_type || '').trim());
+}
+
+/**
+ * Get the late cutoff HH:MM for a given shift and employee type (CS vs Staff vs regular).
+ */
+function getShiftCutoff(shift, settings = {}, isCs = false, isStaff = false) {
   if (isCs) {
     const cs = getCsSchedules(settings);
     if (shift === 'Siang') return cs.Siang.cutoff;
     if (shift === 'Sore') return cs.Sore.cutoff;
     return cs.Pagi.cutoff; // Pagi & Fullday use morning cutoff
+  }
+  if (isStaff) {
+    return normalizeTimeHHMM(settings.staff_shift_start) || '08:00';
   }
   return shift === 'Siang'
     ? (normalizeTimeHHMM(settings.shift_siang_cutoff) || '14:30')
@@ -88,11 +102,21 @@ function isSundayDate(dateStr) {
 }
 
 /**
- * Resolve effective regular & CS schedules for a given YYYY-MM-DD date.
+ * Check if a YYYY-MM-DD date string falls on Saturday (UTC-safe using local calendar parts).
+ */
+function isSaturdayDate(dateStr) {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(y, m - 1, d).getDay() === 6;
+}
+
+/**
+ * Resolve effective regular, CS & Staff schedules for a given YYYY-MM-DD date.
  * Precedence:
  *   1. Active special_work_schedules row matching date
  *   2. Sunday custom schedule (when date is Sunday and sunday_shift_enabled = '1' and scope matches)
- *   3. Normal Monday–Saturday schedule
+ *   3. Saturday Staff schedule (when date is Saturday and staff_saturday_enabled is not '0')
+ *   4. Normal Monday–Saturday schedule
  */
 async function resolveEffectiveSchedule(dateStr, settings = {}) {
   const baseRegular = {
@@ -100,6 +124,13 @@ async function resolveEffectiveSchedule(dateStr, settings = {}) {
     siang: normalizeTimeHHMM(settings.shift_siang_cutoff) || '14:30',
   };
   const baseCs = getCsSchedules(settings);
+  const staffStart = normalizeTimeHHMM(settings.staff_shift_start) || '08:00';
+  const staffEnd = normalizeTimeHHMM(settings.staff_shift_end) || '16:00';
+  const baseStaff = {
+    start: staffStart,
+    end: staffEnd,
+    cutoff: staffStart,
+  };
 
   // 1. Check Special Date schedule (highest priority)
   if (dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
@@ -111,6 +142,7 @@ async function resolveEffectiveSchedule(dateStr, settings = {}) {
       const target = special.target_group || 'all';
       const applyRegular = target === 'all' || target === 'regular';
       const applyCs = target === 'all' || target === 'cs';
+      const applyStaff = target === 'all' || target === 'staff';
 
       const regular = applyRegular
         ? {
@@ -139,6 +171,14 @@ async function resolveEffectiveSchedule(dateStr, settings = {}) {
           }
         : baseCs;
 
+      const staff = applyStaff
+        ? {
+            start: normalizeTimeHHMM(special.staff_shift_start) || baseStaff.start,
+            end: normalizeTimeHHMM(special.staff_shift_end) || baseStaff.end,
+            cutoff: normalizeTimeHHMM(special.staff_shift_start) || baseStaff.cutoff,
+          }
+        : baseStaff;
+
       return {
         type: 'special',
         label: `Tanggal Spesial: ${special.name}`,
@@ -148,6 +188,7 @@ async function resolveEffectiveSchedule(dateStr, settings = {}) {
         notes: special.notes || '',
         regular,
         cs,
+        staff,
       };
     }
 
@@ -179,6 +220,13 @@ async function resolveEffectiveSchedule(dateStr, settings = {}) {
             cutoff: normalizeTimeHHMM(settings.sunday_cs_sore_start) || baseCs.Sore.cutoff,
           },
         };
+        const sunStaffStart = normalizeTimeHHMM(settings.sunday_staff_start) || baseStaff.start;
+        const sunStaffEnd = normalizeTimeHHMM(settings.sunday_staff_end) || baseStaff.end;
+        const staff = {
+          start: sunStaffStart,
+          end: sunStaffEnd,
+          cutoff: sunStaffStart,
+        };
         return {
           type: 'sunday',
           label: scope === 'month' && activeMonth
@@ -190,12 +238,41 @@ async function resolveEffectiveSchedule(dateStr, settings = {}) {
           notes: '',
           regular,
           cs,
+          staff,
         };
       }
     }
+
+    // 3. Check Saturday Staff schedule (enabled by default unless explicitly '0')
+    const staffSatEnabled =
+      settings.staff_saturday_enabled === undefined ||
+      settings.staff_saturday_enabled === null ||
+      settings.staff_saturday_enabled === '' ||
+      settings.staff_saturday_enabled === '1' ||
+      settings.staff_saturday_enabled === true ||
+      settings.staff_saturday_enabled === 'true';
+    if (staffSatEnabled && isSaturdayDate(dateStr)) {
+      const satStart = normalizeTimeHHMM(settings.staff_saturday_start) || '09:00';
+      const satEnd = normalizeTimeHHMM(settings.staff_saturday_end) || '16:00';
+      return {
+        type: 'saturday_staff',
+        label: 'Jadwal Hari Sabtu (Staff)',
+        name: 'Sabtu Staff',
+        target_group: 'staff',
+        is_free_late: false,
+        notes: '',
+        regular: baseRegular,
+        cs: baseCs,
+        staff: {
+          start: satStart,
+          end: satEnd,
+          cutoff: satStart,
+        },
+      };
+    }
   }
 
-  // 3. Default Normal (Senin–Sabtu)
+  // 4. Default Normal (Senin–Sabtu)
   return {
     type: 'normal',
     label: 'Jadwal Normal (Senin–Sabtu)',
@@ -205,6 +282,7 @@ async function resolveEffectiveSchedule(dateStr, settings = {}) {
     notes: '',
     regular: baseRegular,
     cs: baseCs,
+    staff: baseStaff,
   };
 }
 
@@ -216,9 +294,10 @@ async function resolveEffectiveSchedule(dateStr, settings = {}) {
  * @param {Object} settings
  * @param {boolean} [isCs=false]
  * @param {Object|null} [effectiveSchedule=null]
+ * @param {boolean} [isStaff=false]
  * @returns {{ status: string, is_late: number }}
  */
-function computeStatus(shift, checkInTime, settings, isCs = false, effectiveSchedule = null) {
+function computeStatus(shift, checkInTime, settings, isCs = false, effectiveSchedule = null, isStaff = false) {
   if (!checkInTime) return { status: 'Tidak Hadir', is_late: 0 };
   const normalized = normalizeTimeHHMM(checkInTime) || String(checkInTime).trim();
 
@@ -226,23 +305,31 @@ function computeStatus(shift, checkInTime, settings, isCs = false, effectiveSche
     const applies =
       effectiveSchedule.target_group === 'all' ||
       (effectiveSchedule.target_group === 'cs' && isCs) ||
-      (effectiveSchedule.target_group === 'regular' && !isCs);
+      (effectiveSchedule.target_group === 'staff' && isStaff && !isCs) ||
+      (effectiveSchedule.target_group === 'regular' && !isCs && !isStaff);
 
     if (applies && effectiveSchedule.is_free_late) {
       return { status: 'Hadir', is_late: 0 };
     }
-    const cutoff = isCs
-      ? (shift === 'Sore'
-          ? effectiveSchedule.cs.Sore.cutoff
-          : shift === 'Siang'
-            ? effectiveSchedule.cs.Siang.cutoff
-            : effectiveSchedule.cs.Pagi.cutoff)
-      : (shift === 'Siang' ? effectiveSchedule.regular.siang : effectiveSchedule.regular.pagi);
+    let cutoff;
+    if (isCs) {
+      cutoff = shift === 'Sore'
+        ? effectiveSchedule.cs.Sore.cutoff
+        : shift === 'Siang'
+          ? effectiveSchedule.cs.Siang.cutoff
+          : effectiveSchedule.cs.Pagi.cutoff;
+    } else if (isStaff) {
+      cutoff = (effectiveSchedule.staff && effectiveSchedule.staff.cutoff)
+        || normalizeTimeHHMM(settings && settings.staff_shift_start)
+        || '08:00';
+    } else {
+      cutoff = shift === 'Siang' ? effectiveSchedule.regular.siang : effectiveSchedule.regular.pagi;
+    }
     const late = normalized > cutoff;
     return { status: late ? 'Telat' : 'Hadir', is_late: late ? 1 : 0 };
   }
 
-  const cutoff = getShiftCutoff(shift, settings, isCs);
+  const cutoff = getShiftCutoff(shift, settings, isCs, isStaff);
   const late = normalized > cutoff;
   return { status: late ? 'Telat' : 'Hadir', is_late: late ? 1 : 0 };
 }
@@ -320,7 +407,9 @@ module.exports = {
   CS_SHIFT_SCHEDULES,
   getCsSchedules,
   isCsEmployee,
+  isStaffEmployee,
   isSundayDate,
+  isSaturdayDate,
   resolveEffectiveSchedule,
   getShiftCutoff,
   getSettings,

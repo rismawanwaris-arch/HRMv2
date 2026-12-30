@@ -86,6 +86,12 @@ exports.updateSettings = async (req, res) => {
       'sunday_cs_siang_end',
       'sunday_cs_sore_start',
       'sunday_cs_sore_end',
+      'staff_shift_start',
+      'staff_shift_end',
+      'staff_saturday_start',
+      'staff_saturday_end',
+      'sunday_staff_start',
+      'sunday_staff_end',
     ];
 
     for (const key of intKeys) {
@@ -136,6 +142,7 @@ exports.updateSettings = async (req, res) => {
       'bpjs_payroll_enabled',
       'pph21_payroll_enabled',
       'sunday_shift_enabled',
+      'staff_saturday_enabled',
       ...Object.keys(POLICY_BOOL_KEYS),
     ];
     for (const key of boolKeys) {
@@ -400,7 +407,7 @@ exports.updateDropdownOptions = async (req, res) => {
 // SPECIAL WORK SCHEDULES (Tanggal Spesial: Lebaran, Hari Besar, Event Outlet)
 // ──────────────────────────────────────────────────────────────────────────────
 
-const VALID_TARGET_GROUPS = ['all', 'regular', 'cs'];
+const VALID_TARGET_GROUPS = ['all', 'regular', 'cs', 'staff'];
 const SPECIAL_TIME_FIELDS = [
   'shift_pagi_cutoff',
   'shift_siang_cutoff',
@@ -410,6 +417,8 @@ const SPECIAL_TIME_FIELDS = [
   'cs_shift_siang_end',
   'cs_shift_sore_start',
   'cs_shift_sore_end',
+  'staff_shift_start',
+  'staff_shift_end',
 ];
 
 function validateSpecialSchedulePayload(body) {
@@ -430,7 +439,7 @@ function validateSpecialSchedulePayload(body) {
   for (const field of SPECIAL_TIME_FIELDS) {
     const raw = body[field] !== undefined && body[field] !== null ? String(body[field]).trim() : '';
     if (raw) {
-      if (!/^\d{2}:\d{2}$/.test(raw)) {
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(raw)) {
         return { error: `Format jam ${field} harus HH:MM.` };
       }
       times[field] = raw;
@@ -494,14 +503,16 @@ exports.createSpecialSchedule = async (req, res) => {
         cs_shift_pagi_start, cs_shift_pagi_end,
         cs_shift_siang_start, cs_shift_siang_end,
         cs_shift_sore_start, cs_shift_sore_end,
+        staff_shift_start, staff_shift_end,
         notes, is_active
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         data.date, data.name, data.target_group, data.is_free_late,
         data.shift_pagi_cutoff, data.shift_siang_cutoff,
         data.cs_shift_pagi_start, data.cs_shift_pagi_end,
         data.cs_shift_siang_start, data.cs_shift_siang_end,
         data.cs_shift_sore_start, data.cs_shift_sore_end,
+        data.staff_shift_start, data.staff_shift_end,
         data.notes, data.is_active,
       ]
     );
@@ -539,6 +550,7 @@ exports.updateSpecialSchedule = async (req, res) => {
            cs_shift_pagi_start = ?, cs_shift_pagi_end = ?,
            cs_shift_siang_start = ?, cs_shift_siang_end = ?,
            cs_shift_sore_start = ?, cs_shift_sore_end = ?,
+           staff_shift_start = ?, staff_shift_end = ?,
            notes = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP
        WHERE id = ?`,
       [
@@ -547,6 +559,7 @@ exports.updateSpecialSchedule = async (req, res) => {
         data.cs_shift_pagi_start, data.cs_shift_pagi_end,
         data.cs_shift_siang_start, data.cs_shift_siang_end,
         data.cs_shift_sore_start, data.cs_shift_sore_end,
+        data.staff_shift_start, data.staff_shift_end,
         data.notes, data.is_active, id,
       ]
     );

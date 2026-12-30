@@ -1,6 +1,7 @@
 const { dbReady, login, authed } = require('./helpers');
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const attendanceSync = require('../utils/attendanceSync');
 
 describe('Sunday & Special Date Custom Work Schedules', () => {
   let api;
@@ -228,5 +229,133 @@ describe('Sunday & Special Date Custom Work Schedules', () => {
     assert.equal(pRow.deduction_absent, 0);
     assert.equal(pRow.take_home_pay, 1500000);
     assert.equal(pRow.employee_status, 'Resign');
+  });
+
+  it('Staff non-CS follows 08:00-16:00 on weekdays and 09:00-16:00 on Saturday', async () => {
+    const staffEmp = { employee_type: 'Staff', position: 'Admin' };
+    assert.equal(attendanceSync.isCsEmployee(staffEmp), false);
+    assert.equal(attendanceSync.isStaffEmployee(staffEmp), true);
+
+    const settings = {};
+    // 2026-12-22 is a Tuesday (weekday)
+    const weekdaySched = await attendanceSync.resolveEffectiveSchedule('2026-12-22', settings);
+    assert.equal(weekdaySched.staff.start, '08:00');
+    assert.equal(weekdaySched.staff.end, '16:00');
+    assert.equal(weekdaySched.staff.cutoff, '08:00');
+
+    assert.deepEqual(
+      attendanceSync.computeStatus('Pagi', '08:00', settings, false, weekdaySched, true),
+      { status: 'Hadir', is_late: 0 }
+    );
+    assert.deepEqual(
+      attendanceSync.computeStatus('Pagi', '08:10', settings, false, weekdaySched, true),
+      { status: 'Telat', is_late: 1 }
+    );
+
+    // 2026-12-26 is a Saturday
+    const satSched = await attendanceSync.resolveEffectiveSchedule('2026-12-26', settings);
+    assert.equal(satSched.staff.start, '09:00');
+    assert.equal(satSched.staff.end, '16:00');
+    assert.equal(satSched.staff.cutoff, '09:00');
+
+    assert.deepEqual(
+      attendanceSync.computeStatus('Pagi', '08:50', settings, false, satSched, true),
+      { status: 'Hadir', is_late: 0 }
+    );
+    assert.deepEqual(
+      attendanceSync.computeStatus('Pagi', '09:05', settings, false, satSched, true),
+      { status: 'Telat', is_late: 1 }
+    );
+  });
+
+  it('CS employee with employee_type Staff and position CS is not detected as Staff and follows CS cutoffs', async () => {
+    const csWithStaffType = { employee_type: 'Staff', position: 'CS' };
+    assert.equal(attendanceSync.isCsEmployee(csWithStaffType), true);
+    assert.equal(attendanceSync.isStaffEmployee(csWithStaffType), false);
+
+    const settings = {};
+    // 2026-12-26 is Saturday: Staff cutoff is 09:00, but CS Pagi cutoff is 06:30
+    const satSched = await attendanceSync.resolveEffectiveSchedule('2026-12-26', settings);
+    assert.deepEqual(
+      attendanceSync.computeStatus('Pagi', '08:00', settings, true, satSched, false),
+      { status: 'Telat', is_late: 1 }
+    );
+    assert.deepEqual(
+      attendanceSync.computeStatus('Pagi', '06:30', settings, true, satSched, false),
+      { status: 'Hadir', is_late: 0 }
+    );
+  });
+
+  it('POST /api/settings/special-schedules supports target_group staff with staff_shift_start/end and rejects invalid time format', async () => {
+    const invalidRes = await api.post('/api/settings/special-schedules').send({
+      date: '2026-12-28',
+      name: 'Invalid Time Test',
+      target_group: 'staff',
+      staff_shift_start: '25:99-bad',
+      staff_shift_end: '16:00',
+    });
+    assert.equal(invalidRes.status, 400);
+
+    const spRes = await api.post('/api/settings/special-schedules').send({
+      date: '2026-12-28',
+      name: 'Rapat Akhir Tahun Staff',
+      target_group: 'staff',
+      staff_shift_start: '10:00',
+      staff_shift_end: '16:00',
+    });
+    assert.equal(spRes.status, 201);
+    assert.equal(spRes.body.data.target_group, 'staff');
+    assert.equal(spRes.body.data.staff_shift_start, '10:00');
+    assert.equal(spRes.body.data.staff_shift_end, '16:00');
+
+    const sched = await attendanceSync.resolveEffectiveSchedule('2026-12-28', {});
+    assert.equal(sched.type, 'special');
+    assert.equal(sched.target_group, 'staff');
+    assert.equal(sched.staff.start, '10:00');
+    assert.equal(sched.staff.end, '16:00');
+    assert.equal(sched.staff.cutoff, '10:00');
+
+    assert.deepEqual(
+      attendanceSync.computeStatus('Pagi', '09:45', {}, false, sched, true),
+      { status: 'Hadir', is_late: 0 }
+    );
+    assert.deepEqual(
+      attendanceSync.computeStatus('Pagi', '10:05', {}, false, sched, true),
+      { status: 'Telat', is_late: 1 }
+    );
+
+    const delRes = await api.delete(`/api/settings/special-schedules/${spRes.body.data.id}`);
+    assert.equal(delRes.status, 200);
+  });
+
+  it('PUT /api/settings persists staff schedule settings', async () => {
+    const payload = {
+      staff_shift_start: '08:30',
+      staff_shift_end: '16:30',
+      staff_saturday_enabled: '1',
+      staff_saturday_start: '09:15',
+      staff_saturday_end: '15:30',
+      sunday_staff_start: '10:00',
+      sunday_staff_end: '17:00',
+    };
+    const putRes = await api.put('/api/settings').send(payload);
+    assert.equal(putRes.status, 200);
+
+    const getRes = await api.get('/api/settings');
+    assert.equal(getRes.status, 200);
+    for (const [k, v] of Object.entries(payload)) {
+      assert.equal(getRes.body.data[k], v);
+    }
+
+    // Restore defaults
+    await api.put('/api/settings').send({
+      staff_shift_start: '08:00',
+      staff_shift_end: '16:00',
+      staff_saturday_enabled: '1',
+      staff_saturday_start: '09:00',
+      staff_saturday_end: '16:00',
+      sunday_staff_start: '08:00',
+      sunday_staff_end: '16:00',
+    });
   });
 });

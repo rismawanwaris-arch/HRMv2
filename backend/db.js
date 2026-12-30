@@ -573,6 +573,8 @@ async function initDb() {
           cs_shift_siang_end TEXT,
           cs_shift_sore_start TEXT,
           cs_shift_sore_end TEXT,
+          staff_shift_start TEXT,
+          staff_shift_end TEXT,
           notes TEXT,
           is_active INTEGER NOT NULL DEFAULT 1,
           created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -1198,6 +1200,8 @@ async function initDb() {
       'ALTER TABLE attendance_backups ADD COLUMN charge_replaced INTEGER DEFAULT 0',
       "ALTER TABLE attendance_backups ADD COLUMN payment_source TEXT NOT NULL DEFAULT 'payroll'",
       'ALTER TABLE discipline_records ADD COLUMN document_id INTEGER REFERENCES employee_documents(id) ON DELETE SET NULL',
+      'ALTER TABLE special_work_schedules ADD COLUMN staff_shift_start TEXT',
+      'ALTER TABLE special_work_schedules ADD COLUMN staff_shift_end TEXT',
     ];
     for (const stmt of sunfishAlterColumns) {
       await query.run(stmt).catch(() => {});
