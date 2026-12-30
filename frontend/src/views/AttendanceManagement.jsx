@@ -85,6 +85,7 @@ function InputHarian({ branches }) {
     Siang: { start: '11:30', end: '17:00' },
     Sore: { start: '16:30', end: '22:00' },
   });
+  const [staffSchedule, setStaffSchedule] = useState({ start: '08:00', end: '16:00', cutoff: '08:00' });
   const [scheduleInfo, setScheduleInfo] = useState({ type: 'normal', label: 'Jadwal Normal (Senin–Sabtu)', is_free_late: false, target_group: 'all' });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -140,6 +141,9 @@ function InputHarian({ branches }) {
         if (res.cs_schedules) {
           setCsSchedules(res.cs_schedules);
         }
+        if (res.staff_schedule) {
+          setStaffSchedule(res.staff_schedule);
+        }
         if (res.schedule_info) {
           setScheduleInfo(res.schedule_info);
         } else {
@@ -147,8 +151,9 @@ function InputHarian({ branches }) {
         }
         const init = {};
         for (const r of (res.data || [])) {
+          const isStaffRow = Boolean(r.is_staff) && !Boolean(r.is_cs);
           init[r.id] = {
-            shift: r.shift || 'Pagi',
+            shift: r.shift || (isStaffRow ? 'Staff' : 'Pagi'),
             check_in_time: r.check_in_time || '',
             status: r.status === 'Belum Absen' ? 'Tidak Hadir' : r.status,
             notes: r.notes || '',
@@ -177,8 +182,9 @@ function InputHarian({ branches }) {
     });
     const targetEmp = rows.find(r => r.id === empId);
     const isCsEmp = Boolean(targetEmp?.is_cs);
+    const isStaffEmp = Boolean(targetEmp?.is_staff) && !isCsEmp;
     setEdits(p => {
-      const cur = p[empId] || { shift: 'Pagi', check_in_time: '', status: 'Tidak Hadir', notes: '' };
+      const cur = p[empId] || { shift: isStaffEmp ? 'Staff' : 'Pagi', check_in_time: '', status: 'Tidak Hadir', notes: '' };
       const updated = { ...cur, [field]: val };
       if (field === 'check_in_time' || field === 'shift') {
         updated.manual_status = false;
@@ -186,7 +192,7 @@ function InputHarian({ branches }) {
           if (!val && ['Hadir', 'Telat', 'Belum Absen'].includes(cur.status)) {
             updated.status = 'Tidak Hadir';
           } else if (val) {
-            updated.shift = detectRegularShiftFromTime(val, cur.shift, isCsEmp);
+            updated.shift = detectRegularShiftFromTime(val, cur.shift, isCsEmp, isStaffEmp);
           }
         }
       } else if (field === 'status') {
@@ -274,7 +280,7 @@ function InputHarian({ branches }) {
 
   const selectedBackupEmp = allStaff.find(s => String(s.id) === String(backupForm.employee_id));
   const selectedBackupIsCs = selectedBackupEmp && (
-    /\bcs\b|customer\s*service/i.test(String(selectedBackupEmp.position || '')) ||
+    /\bcs\b|c[ou]st[uo]mer\s*service/i.test(String(selectedBackupEmp.position || '')) ||
     /^cs$/i.test(String(selectedBackupEmp.employee_type || ''))
   );
   const replacedCandidates = backupForm.branch_id
@@ -333,19 +339,23 @@ function InputHarian({ branches }) {
     const isBelum = !emp.record_id && !savedStatus;
 
     const isCs = Boolean(emp.is_cs);
+    const isStaff = Boolean(emp.is_staff) && !isCs;
     let previewStatus = e.status || 'Tidak Hadir';
     if (e.check_in_time && !e.manual_status) {
       const freeLateApplies =
         scheduleInfo?.is_free_late &&
         (scheduleInfo.target_group === 'all' ||
           (scheduleInfo.target_group === 'cs' && isCs) ||
-          (scheduleInfo.target_group === 'regular' && !isCs));
+          (scheduleInfo.target_group === 'staff' && isStaff) ||
+          (scheduleInfo.target_group === 'regular' && !isCs && !isStaff));
       if (freeLateApplies) {
         previewStatus = 'Hadir';
       } else {
         const cutoff = isCs
           ? (e.shift === 'Sore' ? csCutoffs.sore : e.shift === 'Siang' ? csCutoffs.siang : csCutoffs.pagi)
-          : (e.shift === 'Siang' ? cutoffs.siang : cutoffs.pagi);
+          : isStaff
+            ? (staffSchedule.cutoff || staffSchedule.start || '08:00')
+            : (e.shift === 'Siang' ? cutoffs.siang : cutoffs.pagi);
         previewStatus = e.check_in_time > cutoff ? 'Telat' : 'Hadir';
       }
     }
@@ -371,6 +381,11 @@ function InputHarian({ branches }) {
                 CS · 3 Shift
               </span>
             )}
+            {isStaff && (
+              <span style={{ background: 'rgba(16,185,129,0.16)', color: '#10b981', padding: '1px 6px', borderRadius: '10px', fontSize: '10px', fontWeight: 700 }}>
+                Staff · {staffSchedule.start || '08:00'}–{staffSchedule.end || '16:00'}
+              </span>
+            )}
             <span>{emp.position || ''}</span>
           </div>
         </td>
@@ -384,8 +399,8 @@ function InputHarian({ branches }) {
         </td>
         <td>
           <select
-            style={{ ...inputS, width: isCs ? '145px' : '95px', padding: '5px 8px' }}
-            value={e.shift || 'Pagi'}
+            style={{ ...inputS, width: (isCs || isStaff) ? '155px' : '95px', padding: '5px 8px' }}
+            value={e.shift || (isStaff ? 'Staff' : 'Pagi')}
             onChange={ev => set(emp.id, 'shift', ev.target.value)}
           >
             {isCs ? (
@@ -393,6 +408,11 @@ function InputHarian({ branches }) {
                 <option value="Pagi">Pagi ({csSchedules.Pagi?.start || '06:30'}–{csSchedules.Pagi?.end || '12:00'})</option>
                 <option value="Siang">Siang ({csSchedules.Siang?.start || '11:30'}–{csSchedules.Siang?.end || '17:00'})</option>
                 <option value="Sore">Sore ({csSchedules.Sore?.start || '16:30'}–{csSchedules.Sore?.end || '22:00'})</option>
+                <option value="Fullday">Fullday (2 Hari)</option>
+              </>
+            ) : isStaff ? (
+              <>
+                <option value="Staff">Staff ({staffSchedule.start || '08:00'}–{staffSchedule.end || '16:00'})</option>
                 <option value="Fullday">Fullday (2 Hari)</option>
               </>
             ) : (
@@ -427,7 +447,7 @@ function InputHarian({ branches }) {
               if (ev.key === 'Enter' && !isSaving) {
                 ev.preventDefault();
                 const norm = normalizeQuickTime(e.check_in_time);
-                const nextShift = norm ? detectRegularShiftFromTime(norm, e.shift || 'Pagi', isCs) : (e.shift || 'Pagi');
+                const nextShift = norm ? detectRegularShiftFromTime(norm, e.shift || (isStaff ? 'Staff' : 'Pagi'), isCs, isStaff) : (e.shift || (isStaff ? 'Staff' : 'Pagi'));
                 if (norm !== (e.check_in_time || '')) {
                   set(emp.id, 'check_in_time', norm);
                 }
@@ -927,6 +947,9 @@ function InputHarian({ branches }) {
         <div>
           Khusus <strong>CS (3 Shift Otomatis)</strong>: <strong>Pagi {csSchedules.Pagi?.start || csCutoffs.pagi}–{csSchedules.Pagi?.end || '12:00'}</strong> · <strong>Siang {csSchedules.Siang?.start || csCutoffs.siang}–{csSchedules.Siang?.end || '17:00'}</strong> · <strong>Sore {csSchedules.Sore?.start || csCutoffs.sore}–{csSchedules.Sore?.end || '22:00'}</strong>. Status Hadir/Telat dihitung otomatis dari jam masuk.
         </div>
+        <div>
+          Khusus <strong>Staff (Non-CS)</strong>: <strong>{staffSchedule.start || '08:00'}–{staffSchedule.end || '16:00'}</strong> (batas masuk <strong>{staffSchedule.cutoff || staffSchedule.start || '08:00'}</strong>).
+        </div>
       </div>
     </div>
   );
@@ -957,11 +980,13 @@ function timeToMinutes(hhmm) {
   return h * 60 + m;
 }
 
-function getLateMinutes(row, isCs, cutoffs, csCutoffs) {
+function getLateMinutes(row, isCs, cutoffs, csCutoffs, isStaff = false, staffCutoff = '08:00') {
   if (row.status !== 'Telat' || !row.check_in_time) return 0;
   const cutoff = isCs
     ? (row.shift === 'Sore' ? csCutoffs.sore : row.shift === 'Siang' ? csCutoffs.siang : csCutoffs.pagi)
-    : (row.shift === 'Siang' ? cutoffs.siang : cutoffs.pagi);
+    : isStaff
+      ? staffCutoff
+      : (row.shift === 'Siang' ? cutoffs.siang : cutoffs.pagi);
   const inMin = timeToMinutes(row.check_in_time);
   const cutMin = timeToMinutes(cutoff);
   if (inMin === null || cutMin === null || inMin <= cutMin) return 0;
@@ -991,6 +1016,8 @@ function DetailModal({ emp, period, onClose }) {
   const [backups, setBackups] = useState([]);
   const [periodRange, setPeriodRange] = useState(null);
   const [isCs, setIsCs] = useState(false);
+  const [isStaff, setIsStaff] = useState(false);
+  const [staffCutoff, setStaffCutoff] = useState('08:00');
   const [cutoffs, setCutoffs] = useState({ pagi: '06:30', siang: '14:30' });
   const [csCutoffs, setCsCutoffs] = useState({ pagi: '06:30', siang: '11:30', sore: '16:30' });
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -1019,6 +1046,8 @@ function DetailModal({ emp, period, onClose }) {
           setBackups(res.backups || []);
           if (res.period_range) setPeriodRange(res.period_range);
           setIsCs(Boolean(res.is_cs));
+          setIsStaff(Boolean(res.is_staff) && !Boolean(res.is_cs));
+          if (res.staff_schedule?.cutoff) setStaffCutoff(res.staff_schedule.cutoff);
           if (res.cutoffs) setCutoffs(res.cutoffs);
           if (res.cs_cutoffs) setCsCutoffs(res.cs_cutoffs);
         } else {
@@ -1361,7 +1390,7 @@ function DetailModal({ emp, period, onClose }) {
                   const accentColor = isFullday
                     ? '#ec4899'
                     : (STATUS_COLORS[d.status]?.color || 'transparent');
-                  const lateMins = getLateMinutes(d, isCs, cutoffs, csCutoffs);
+                  const lateMins = getLateMinutes(d, isCs, cutoffs, csCutoffs, isStaff, staffCutoff);
                   return (
                     <tr key={d.id} style={{ borderLeft: `3px solid ${accentColor}` }}>
                       <td style={{ fontWeight: 600, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{formatDate(d.date)}</td>
@@ -1846,8 +1875,8 @@ const normalizeQuickTime = (raw) => {
   return s;
 };
 
-const detectRegularShiftFromTime = (raw, currentShift, isCs) => {
-  if (isCs || currentShift === 'Fullday') return currentShift;
+const detectRegularShiftFromTime = (raw, currentShift, isCs, isStaff = false) => {
+  if (isCs || isStaff || currentShift === 'Fullday') return currentShift;
   const s = String(raw || '').trim();
   const m = s.match(/^(\d{2})(?::|$)/) || s.match(/^(\d):/);
   if (!m) return currentShift;

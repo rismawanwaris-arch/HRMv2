@@ -41,6 +41,11 @@ export default function Settings({ currentRole = 'master' }) {
     cs_shift_siang_end: '17:00',
     cs_shift_sore_start: '16:30',
     cs_shift_sore_end: '22:00',
+    staff_shift_start: '08:00',
+    staff_shift_end: '16:00',
+    staff_saturday_enabled: '1',
+    staff_saturday_start: '09:00',
+    staff_saturday_end: '16:00',
     sunday_shift_enabled: '0',
     sunday_shift_scope: 'all',
     sunday_shift_month: new Date().toISOString().slice(0, 7),
@@ -52,6 +57,8 @@ export default function Settings({ currentRole = 'master' }) {
     sunday_cs_siang_end: '17:00',
     sunday_cs_sore_start: '16:30',
     sunday_cs_sore_end: '22:00',
+    sunday_staff_start: '08:00',
+    sunday_staff_end: '16:00',
     bpjs_payroll_enabled: '0',
     pph21_payroll_enabled: '0',
     bpjs_kes_emp_rate: '1',
@@ -108,6 +115,8 @@ export default function Settings({ currentRole = 'master' }) {
     cs_shift_siang_end: '17:30',
     cs_shift_sore_start: '17:00',
     cs_shift_sore_end: '22:00',
+    staff_shift_start: '08:00',
+    staff_shift_end: '16:00',
     notes: '',
     is_active: true,
   });
@@ -611,6 +620,8 @@ export default function Settings({ currentRole = 'master' }) {
       cs_shift_siang_end: settings.cs_shift_siang_end || '17:00',
       cs_shift_sore_start: settings.cs_shift_sore_start || '16:30',
       cs_shift_sore_end: settings.cs_shift_sore_end || '22:00',
+      staff_shift_start: settings.staff_shift_start || '08:00',
+      staff_shift_end: settings.staff_shift_end || '16:00',
       notes: '',
       is_active: true,
     });
@@ -633,6 +644,8 @@ export default function Settings({ currentRole = 'master' }) {
       cs_shift_siang_end: item.cs_shift_siang_end || '',
       cs_shift_sore_start: item.cs_shift_sore_start || '',
       cs_shift_sore_end: item.cs_shift_sore_end || '',
+      staff_shift_start: item.staff_shift_start || '',
+      staff_shift_end: item.staff_shift_end || '',
       notes: item.notes || '',
       is_active: item.is_active !== false,
     });
@@ -686,6 +699,11 @@ export default function Settings({ currentRole = 'master' }) {
         cs_shift_siang_end: settings.cs_shift_siang_end || '17:00',
         cs_shift_sore_start: settings.cs_shift_sore_start || '16:30',
         cs_shift_sore_end: settings.cs_shift_sore_end || '22:00',
+        staff_shift_start: settings.staff_shift_start || '08:00',
+        staff_shift_end: settings.staff_shift_end || '16:00',
+        staff_saturday_enabled: settings.staff_saturday_enabled === '1' || settings.staff_saturday_enabled === true ? '1' : '0',
+        staff_saturday_start: settings.staff_saturday_start || '09:00',
+        staff_saturday_end: settings.staff_saturday_end || '16:00',
         sunday_shift_enabled: settings.sunday_shift_enabled === '1' || settings.sunday_shift_enabled === true ? '1' : '0',
         sunday_shift_scope: settings.sunday_shift_scope || 'all',
         sunday_shift_month: settings.sunday_shift_month || '',
@@ -697,6 +715,8 @@ export default function Settings({ currentRole = 'master' }) {
         sunday_cs_siang_end: settings.sunday_cs_siang_end || '17:00',
         sunday_cs_sore_start: settings.sunday_cs_sore_start || '16:30',
         sunday_cs_sore_end: settings.sunday_cs_sore_end || '22:00',
+        sunday_staff_start: settings.sunday_staff_start || '08:00',
+        sunday_staff_end: settings.sunday_staff_end || '16:00',
       });
       setShiftMsg({ type: res.success ? 'success' : 'error', text: res.message });
     } catch (err) {
@@ -1037,6 +1057,84 @@ export default function Settings({ currentRole = 'master' }) {
             </div>
           </div>
 
+          {/* Pengaturan Custom Khusus Shift Kerja Staff (Non-CS) */}
+          <div style={{ marginBottom: '20px', padding: '16px 18px', borderRadius: '12px', background: 'rgba(16,185,129,0.06)', border: '1px solid rgba(16,185,129,0.25)' }}>
+            <div style={{ marginBottom: '12px' }}>
+              <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                🏢 Aturan Shift Staff (Non-CS)
+              </div>
+              <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                Berlaku untuk karyawan tipe/jabatan <strong>Staff</strong> selain CS. Karyawan CS tetap mengikuti aturan 3 Shift CS.
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '12px' }}>
+              <div style={{ background: 'var(--bg-surface)', padding: '12px', borderRadius: '10px', border: '1px solid var(--border-color)' }}>
+                <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#10b981', marginBottom: '8px' }}>Jam Kerja Normal (Senin–Jumat)</div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '4px' }}>Masuk / Batas</label>
+                    <input
+                      type="time"
+                      style={{ ...inputStyle, padding: '7px 8px', fontSize: '13px' }}
+                      value={settings.staff_shift_start || '08:00'}
+                      onChange={e => setSettings(p => ({ ...p, staff_shift_start: e.target.value }))}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '4px' }}>Pulang</label>
+                    <input
+                      type="time"
+                      style={{ ...inputStyle, padding: '7px 8px', fontSize: '13px' }}
+                      value={settings.staff_shift_end || '16:00'}
+                      onChange={e => setSettings(p => ({ ...p, staff_shift_end: e.target.value }))}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ background: 'var(--bg-surface)', padding: '12px', borderRadius: '10px', border: '1px solid var(--border-color)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+                  <div style={{ fontSize: '12.5px', fontWeight: 700, color: '#10b981' }}>Khusus Hari Sabtu</div>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 600, color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={settings.staff_saturday_enabled === '1' || settings.staff_saturday_enabled === true}
+                      onChange={e => setSettings(p => ({ ...p, staff_saturday_enabled: e.target.checked ? '1' : '0' }))}
+                    />
+                    Aktifkan
+                  </label>
+                </div>
+                {(settings.staff_saturday_enabled === '1' || settings.staff_saturday_enabled === true) ? (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '4px' }}>Masuk / Batas</label>
+                      <input
+                        type="time"
+                        style={{ ...inputStyle, padding: '7px 8px', fontSize: '13px' }}
+                        value={settings.staff_saturday_start || '09:00'}
+                        onChange={e => setSettings(p => ({ ...p, staff_saturday_start: e.target.value }))}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '4px' }}>Pulang</label>
+                      <input
+                        type="time"
+                        style={{ ...inputStyle, padding: '7px 8px', fontSize: '13px' }}
+                        value={settings.staff_saturday_end || '16:00'}
+                        onChange={e => setSettings(p => ({ ...p, staff_saturday_end: e.target.value }))}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', paddingTop: '6px' }}>
+                    Mengikuti jam kerja normal ({settings.staff_shift_start || '08:00'}–{settings.staff_shift_end || '16:00'}).
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
           {/* Pengaturan Custom Khusus Hari Minggu */}
           <div style={{ marginBottom: '20px', padding: '16px 18px', borderRadius: '12px', background: 'rgba(245,158,11,0.06)', border: '1px solid rgba(245,158,11,0.28)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
@@ -1133,6 +1231,30 @@ export default function Settings({ currentRole = 'master' }) {
                     ))}
                   </div>
                 </div>
+
+                <div>
+                  <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '6px' }}>Khusus Staff (Non-CS) — Hari Minggu</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 220px))', gap: '10px' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '11px', color: 'var(--text-muted)', marginBottom: '4px' }}>Masuk / Batas Minggu</label>
+                      <input
+                        type="time"
+                        style={{ ...inputStyle, padding: '7px 10px', fontSize: '13px' }}
+                        value={settings.sunday_staff_start || '08:00'}
+                        onChange={e => setSettings(p => ({ ...p, sunday_staff_start: e.target.value }))}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '11px', color: 'var(--text-muted)', marginBottom: '4px' }}>Pulang Minggu</label>
+                      <input
+                        type="time"
+                        style={{ ...inputStyle, padding: '7px 10px', fontSize: '13px' }}
+                        value={settings.sunday_staff_end || '16:00'}
+                        onChange={e => setSettings(p => ({ ...p, sunday_staff_end: e.target.value }))}
+                      />
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
           </div>
@@ -1204,7 +1326,7 @@ export default function Settings({ currentRole = 'master' }) {
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                       <strong style={{ fontSize: '14px', color: 'var(--text-primary)' }}>📅 {item.date} — {item.name}</strong>
                       <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '6px', background: 'rgba(139,92,246,0.14)', color: 'var(--color-primary)' }}>
-                        {item.target_group === 'cs' ? 'Khusus CS' : item.target_group === 'regular' ? 'Khusus Reguler' : 'Semua Karyawan'}
+                        {item.target_group === 'cs' ? 'Khusus CS' : item.target_group === 'staff' ? 'Khusus Staff' : item.target_group === 'regular' ? 'Khusus Reguler' : 'Semua Karyawan'}
                       </span>
                       {item.is_free_late && (
                         <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '6px', background: 'var(--color-success-bg)', color: 'var(--color-success)' }}>
@@ -1220,6 +1342,10 @@ export default function Settings({ currentRole = 'master' }) {
                         {item.target_group === 'all' && ' · '}
                         {(item.target_group === 'all' || item.target_group === 'cs') && (
                           <span>CS: Pagi <strong>{item.cs_shift_pagi_start || settings.cs_shift_pagi_start}</strong>, Siang <strong>{item.cs_shift_siang_start || settings.cs_shift_siang_start}</strong>, Sore <strong>{item.cs_shift_sore_start || settings.cs_shift_sore_start}</strong></span>
+                        )}
+                        {item.target_group === 'all' && ' · '}
+                        {(item.target_group === 'all' || item.target_group === 'staff') && (
+                          <span>Staff: <strong>{item.staff_shift_start || settings.staff_shift_start || '08:00'}–{item.staff_shift_end || settings.staff_shift_end || '16:00'}</strong></span>
                         )}
                       </div>
                     )}
@@ -1266,9 +1392,10 @@ export default function Settings({ currentRole = 'master' }) {
                 <div>
                   <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '4px' }}>Berlaku Untuk</label>
                   <select style={{ ...inputStyle, padding: '8px 10px' }} value={specialForm.target_group} onChange={e => setSpecialForm(p => ({ ...p, target_group: e.target.value }))}>
-                    <option value="all">Semua Karyawan (Reguler &amp; CS)</option>
+                    <option value="all">Semua Karyawan (Reguler, CS &amp; Staff)</option>
                     <option value="regular">Karyawan Reguler Saja</option>
                     <option value="cs">Karyawan CS Saja</option>
+                    <option value="staff">Khusus Staff</option>
                   </select>
                 </div>
               </div>
@@ -1320,6 +1447,22 @@ export default function Settings({ currentRole = 'master' }) {
                             <input type="time" style={{ ...inputStyle, padding: '6px' }} value={specialForm.cs_shift_sore_start} onChange={e => setSpecialForm(p => ({ ...p, cs_shift_sore_start: e.target.value }))} />
                             <input type="time" style={{ ...inputStyle, padding: '6px' }} value={specialForm.cs_shift_sore_end} onChange={e => setSpecialForm(p => ({ ...p, cs_shift_sore_end: e.target.value }))} />
                           </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {(specialForm.target_group === 'all' || specialForm.target_group === 'staff') && (
+                    <div style={{ padding: '10px 12px', borderRadius: '9px', background: 'var(--bg-hover)', border: '1px solid var(--border-color)' }}>
+                      <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '8px' }}>Jam Kerja Khusus Staff (Non-CS)</div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '11px', color: 'var(--text-muted)', marginBottom: '3px' }}>Masuk / Batas Staff</label>
+                          <input type="time" style={{ ...inputStyle, padding: '7px 9px' }} value={specialForm.staff_shift_start} onChange={e => setSpecialForm(p => ({ ...p, staff_shift_start: e.target.value }))} />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '11px', color: 'var(--text-muted)', marginBottom: '3px' }}>Pulang Staff</label>
+                          <input type="time" style={{ ...inputStyle, padding: '7px 9px' }} value={specialForm.staff_shift_end} onChange={e => setSpecialForm(p => ({ ...p, staff_shift_end: e.target.value }))} />
                         </div>
                       </div>
                     </div>

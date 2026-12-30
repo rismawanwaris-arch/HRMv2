@@ -10,6 +10,11 @@ Dokumen ini menjadi catatan tunggal setiap perubahan fitur/API di Website & Back
 
 ## Antrean Update Saat Ini
 
+- [ ] **`[OPSIONAL]` Jadwal Shift Khusus Staff (Non-CS) & Target Group `staff` di Tanggal Spesial** *(2026-12-30)*
+  - **Ringkasan:** Website & Backend kini mendukung pengaturan jam kerja khusus **Staff (Non-CS)** (Senin–Jumat default `08:00–16:00`, Sabtu `09:00–16:00`, Minggu `08:00–16:00`) serta opsi `target_group: 'staff'` pada Tanggal Spesial. Karyawan CS tetap mengikuti aturan 3 Shift CS dan tidak terdeteksi sebagai Staff. Endpoint `GET /api/mobile/master-data` kini menyertakan `staff_shift_schedule`, sedangkan `GET /api/attendance/daily` mengembalikan `staff_schedule` dan flag `is_staff`. **100% *backward compatible*** dengan APK lama.
+  - **Yang perlu dilakukan di Flutter (opsional):**
+    1. Baca `staff_shift_schedule` dari `GET /api/mobile/master-data` bila ingin menampilkan info jam masuk/pulang Staff di layar Check-in Absensi atau ringkasan jadwal di HP.
+
 - [ ] **`[WAJIB]` Persiapan Deploy Internet, `MOBILE_API_KEY` AKTIF & Hardening RBAC Mobile** *(2026-12-25)*
   - **Ringkasan:** `MOBILE_API_KEY` kini **AKTIF** di server (`.env` & `backend/.env`). Seluruh request `/api/mobile/*` dan alias `/api/*` (kecuali `/api/mobile/health`) **wajib** menyertakan header `X-Mobile-App-Key` — tanpa header valid server mengembalikan `403 INVALID_APP_KEY`. Selain itu, backend kini menerapkan Content-Security-Policy (CSP), `Permissions-Policy`, opt-in HSTS (`FORCE_HTTPS=true`), global rate limiting (`/api`: 300 req/menit/IP; import Excel: 15 req/15 menit/IP), validasi kredensial ketat (`username` maks 64, `password` maks 128), pengecekan transaksi atomik pada pembayaran pinjaman & pembatalan cuti, serta penegakan `requireMenu(...)` per modul di seluruh endpoint `/api/mobile/*` dan alias `/api/*` (100% *backward compatible* untuk role bawaan `master`, `admin`, `hr`, `finance`, `staff`, `frontliner`).
   - **Yang perlu dilakukan di Flutter:**
