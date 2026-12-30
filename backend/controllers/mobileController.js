@@ -11,6 +11,7 @@ const {
   getCsSchedules,
   resolveEffectiveSchedule,
   isCsEmployee,
+  isStaffEmployee,
   getSettings,
   getPenaltyRules,
   normalizeTimeHHMM,
@@ -144,6 +145,7 @@ exports.getMasterData = async (req, res) => {
     const dropdowns = await getDropdownOptions();
 
     const csSchedules = getCsSchedules(settings);
+    const effective = await resolveEffectiveSchedule(getTodayDateStr(), settings);
     res.json({
       success: true,
       data: {
@@ -169,6 +171,7 @@ exports.getMasterData = async (req, res) => {
           sore: csSchedules.Sore.cutoff,
         },
         cs_shift_schedules: csSchedules,
+        staff_shift_schedule: effective.staff,
       }
     });
   } catch (error) {
@@ -942,6 +945,7 @@ exports.checkInAttendance = async (req, res) => {
       ? (normalizeTimeHHMM(req.body.check_in_time) || currentHHMM)
       : currentHHMM;
     const isCs = isCsEmployee(emp);
+    const isStaff = isStaffEmployee(emp);
     const rawShift = String(req.body.shift || 'Pagi').trim();
     const shift = isCs
       ? (['Pagi', 'Siang', 'Sore', 'Fullday'].includes(rawShift) ? rawShift : 'Pagi')
@@ -951,7 +955,7 @@ exports.checkInAttendance = async (req, res) => {
 
     const settings = await getSettings();
     const effectiveSchedule = await resolveEffectiveSchedule(dateStr, settings);
-    const { status, is_late } = computeStatus(shift, checkInTime, settings, isCs, effectiveSchedule);
+    const { status, is_late } = computeStatus(shift, checkInTime, settings, isCs, effectiveSchedule, isStaff);
 
     const existing = await query.get(
       'SELECT id FROM daily_attendance WHERE employee_id = ? AND date = ?',

@@ -3,6 +3,7 @@ const { getPeriodDateRange, getPeriodForDate, getPeriodLabel } = require('../uti
 const {
   resolveEffectiveSchedule,
   isCsEmployee,
+  isStaffEmployee,
   getSettings,
   getPenaltyRules,
   normalizeTimeHHMM,
@@ -70,6 +71,7 @@ exports.getByDate = async (req, res) => {
     const result = rows.map(r => ({
       ...r,
       is_cs: isCsEmployee(r),
+      is_staff: isStaffEmployee(r),
       status: r.status || 'Belum Absen',
       shift: r.shift || '',
       check_in_time: r.check_in_time || '',
@@ -105,6 +107,7 @@ exports.getByDate = async (req, res) => {
     const backupSessions = backupRows.map(b => ({
       ...b,
       is_cs: isCsEmployee({ position: b.position, employee_type: b.employee_type }),
+      is_staff: isStaffEmployee({ position: b.position, employee_type: b.employee_type }),
       replaced_status: b.replaced_employee_id ? (b.replaced_status || 'Belum Absen') : null,
     }));
 
@@ -119,6 +122,7 @@ exports.getByDate = async (req, res) => {
         sore: effective.cs.Sore.cutoff,
       },
       cs_schedules: effective.cs,
+      staff_schedule: effective.staff,
       schedule_info: {
         type: effective.type,
         label: effective.label,
@@ -159,6 +163,7 @@ exports.createBackup = async (req, res) => {
     );
     if (!emp) return res.status(404).json({ success: false, message: 'Karyawan tidak ditemukan atau tidak aktif.' });
     const isCs = isCsEmployee(emp);
+    const isStaff = isStaffEmployee(emp);
 
     const allowedShifts = isCs ? BACKUP_SHIFTS_CS : BACKUP_SHIFTS_REGULAR;
     if (!allowedShifts.includes(shift)) {
@@ -203,7 +208,7 @@ exports.createBackup = async (req, res) => {
     let status = 'Hadir';
     let isLate = 0;
     if (cleanTime) {
-      const computed = computeStatus(shift, cleanTime, settings, isCs, effectiveSchedule);
+      const computed = computeStatus(shift, cleanTime, settings, isCs, effectiveSchedule, isStaff);
       status = computed.status;
       isLate = computed.is_late;
     }
@@ -345,6 +350,7 @@ exports.upsertDaily = async (req, res) => {
     );
     if (!emp) return res.status(404).json({ success: false, message: 'Karyawan tidak ditemukan atau tidak aktif.' });
     const isCs = isCsEmployee(emp);
+    const isStaff = isStaffEmployee(emp);
 
     const { shift: rawShift = '', check_in_time = '', status: bodyStatus = 'Tidak Hadir', notes = '', manual_status = false } = req.body;
     const shift = (!isCs && rawShift === 'Sore') ? 'Siang' : rawShift;
@@ -366,7 +372,7 @@ exports.upsertDaily = async (req, res) => {
         status = bodyStatus;
         is_late = bodyStatus === 'Telat' ? 1 : 0;
       } else {
-        const computed = computeStatus(shift, cleanTime, settings, isCs, effectiveSchedule);
+        const computed = computeStatus(shift, cleanTime, settings, isCs, effectiveSchedule, isStaff);
         status = computed.status;
         is_late = computed.is_late;
       }
@@ -494,6 +500,8 @@ exports.getMonthlySummary = async (req, res) => {
     const rows = await query.all(sql, params);
     for (const r of rows) {
       r.effective_days = (r.effective_days || 0) + (r.backup_extra_days || 0);
+      r.is_cs = isCsEmployee(r);
+      r.is_staff = isStaffEmployee(r);
     }
     res.json({
       success: true,
@@ -529,6 +537,7 @@ exports.getEmployeeDailyDetail = async (req, res) => {
       [employeeId]
     );
     const isCs = isCsEmployee(emp);
+    const isStaff = isStaffEmployee(emp);
     const csSchedules = require('../utils/attendanceSync').getCsSchedules(settings);
     const rows = await query.all(
       'SELECT * FROM daily_attendance WHERE employee_id = ? AND date BETWEEN ? AND ? ORDER BY date ASC',
@@ -550,6 +559,7 @@ exports.getEmployeeDailyDetail = async (req, res) => {
       data: rows,
       backups,
       is_cs: isCs,
+      is_staff: isStaff,
       period_range: { startDate, endDate, label: getPeriodLabel(period, startDay, endDay) },
       cutoffs: {
         pagi: normalizeTimeHHMM(settings.shift_pagi_cutoff) || '06:30',

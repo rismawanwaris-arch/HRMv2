@@ -358,4 +358,83 @@ describe('Sunday & Special Date Custom Work Schedules', () => {
       sunday_staff_end: '16:00',
     });
   });
+
+  it('GET /api/attendance/daily, /monthly, upsertDaily, and /api/mobile/* expose Staff schedule and apply Staff cutoffs', async () => {
+    const eStaff = await api.post('/api/staff').send({
+      name: 'Dian Admin Staff',
+      branch_id: branchId,
+      position: 'Admin',
+      employee_type: 'Staff',
+      salary: 4000000,
+    });
+    assert.equal(eStaff.status, 200);
+    const staffEmpId = eStaff.body.employeeId;
+
+    // 2026-12-22 is Tuesday (weekday: 08:00-16:00)
+    const dailyTue = await api.get('/api/attendance/daily?date=2026-12-22');
+    assert.equal(dailyTue.status, 200);
+    assert.deepEqual(dailyTue.body.staff_schedule, {
+      start: '08:00',
+      end: '16:00',
+      cutoff: '08:00',
+    });
+
+    const staffRow = dailyTue.body.data.find((r) => r.id === staffEmpId);
+    const csRow = dailyTue.body.data.find((r) => r.id === csEmpId);
+    const regRow = dailyTue.body.data.find((r) => r.id === regEmpId);
+    assert.equal(staffRow.is_staff, true);
+    assert.equal(staffRow.is_cs, false);
+    assert.equal(csRow.is_staff, false);
+    assert.equal(csRow.is_cs, true);
+    assert.equal(regRow.is_staff, false);
+
+    // 2026-12-26 is Saturday (Staff Saturday: 09:00-16:00)
+    const dailySat = await api.get('/api/attendance/daily?date=2026-12-26');
+    assert.equal(dailySat.status, 200);
+    assert.deepEqual(dailySat.body.staff_schedule, {
+      start: '09:00',
+      end: '16:00',
+      cutoff: '09:00',
+    });
+
+    // Staff check-in at 08:45 on Saturday -> Hadir (cutoff 09:00)
+    const staffSatOk = await api.put(`/api/attendance/daily/${staffEmpId}/2026-12-26`).send({
+      shift: 'Pagi',
+      check_in_time: '08:45',
+    });
+    assert.equal(staffSatOk.status, 200);
+    assert.equal(staffSatOk.body.data.status, 'Hadir');
+    assert.equal(staffSatOk.body.data.is_late, 0);
+
+    // Mobile check-in for Staff at 08:10 on Tuesday -> Telat (weekday cutoff 08:00)
+    const mobStaffLate = await api.post('/api/mobile/attendance/checkin').send({
+      employee_id: staffEmpId,
+      shift: 'Pagi',
+      date: '2026-12-22',
+      check_in_time: '08:10',
+    });
+    assert.equal(mobStaffLate.status, 200);
+    assert.equal(mobStaffLate.body.data.status, 'Telat');
+    assert.equal(mobStaffLate.body.data.is_late, 1);
+
+    // Monthly summary includes is_staff on rows
+    const monthly = await api.get('/api/attendance/monthly?period=2026-12');
+    assert.equal(monthly.status, 200);
+    const mStaff = monthly.body.data.find((r) => r.id === staffEmpId);
+    const mCs = monthly.body.data.find((r) => r.id === csEmpId);
+    assert.equal(mStaff.is_staff, true);
+    assert.equal(mCs.is_staff, false);
+
+    // Mobile master-data returns staff_shift_schedule without breaking shift_cutoffs or cs_shift_cutoffs
+    const md = await api.get('/api/mobile/master-data');
+    assert.equal(md.status, 200);
+    assert.ok(md.body.data.shift_cutoffs);
+    assert.ok(md.body.data.shift_cutoffs.pagi);
+    assert.ok(md.body.data.cs_shift_cutoffs);
+    assert.ok(md.body.data.cs_shift_cutoffs.pagi);
+    assert.ok(md.body.data.staff_shift_schedule);
+    assert.ok(md.body.data.staff_shift_schedule.start);
+    assert.ok(md.body.data.staff_shift_schedule.end);
+    assert.ok(md.body.data.staff_shift_schedule.cutoff);
+  });
 });
