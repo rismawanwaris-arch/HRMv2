@@ -1,7 +1,7 @@
 const { verifyToken } = require('../utils/crypto');
 const { query } = require('../db');
 const { getMobileSessionPolicy } = require('../utils/mobileSessionPolicy');
-const { getRoleProfile } = require('../utils/rolePermissions');
+const { getRoleProfile, resolveUserPermissions } = require('../utils/rolePermissions');
 
 const QUERY_TOKEN_ALLOWED_PATHS = /^\/api\/(outlet-activity\/photos\/[^/?#]+|mobile\/photos\/[^/?#]+|candidates\/template-excel|candidates\/\d+\/documents\/\d+\/file)(\?|$)/;
 const LAST_ACTIVE_THROTTLE_MS = 30 * 1000;
@@ -35,7 +35,7 @@ async function authenticateToken(req, res, next) {
 
     // Verify account still exists in database & enforce live role + token_version (instant revocation support)
     const admin = await query.get(
-      'SELECT id, username, role, COALESCE(token_version, 1) AS token_version FROM admins WHERE username = ?',
+      'SELECT id, username, role, COALESCE(token_version, 1) AS token_version, menu_overrides_json FROM admins WHERE username = ?',
       [decoded.username]
     );
     if (!admin) {
@@ -94,6 +94,7 @@ async function authenticateToken(req, res, next) {
 
     const roleCode = admin.role || 'master';
     const roleProfile = await getRoleProfile(roleCode);
+    const resolvedPerms = resolveUserPermissions(roleProfile, admin.menu_overrides_json);
 
     req.user = {
       ...decoded,
@@ -101,7 +102,9 @@ async function authenticateToken(req, res, next) {
       username: admin.username,
       role: roleCode,
       role_name: roleProfile.name,
-      menu_permissions: roleProfile.permissions,
+      menu_permissions: resolvedPerms.menu_permissions,
+      menu_access: resolvedPerms.menu_access,
+      menu_overrides: resolvedPerms.menu_overrides,
       token_version: currentVersion,
       sid: decoded.sid || null,
       session_expires_at: sessionExpiresAt,

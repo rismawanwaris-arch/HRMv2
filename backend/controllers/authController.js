@@ -6,6 +6,8 @@ const {
   MENU_CATALOG,
   ALL_MENU_KEYS,
   sanitizePermissions,
+  sanitizeMenuOverrides,
+  resolveUserPermissions,
   getRoleProfile,
   listAllRoles,
 } = require('../utils/rolePermissions');
@@ -52,6 +54,7 @@ exports.login = async (req, res) => {
       }
       const role = admin.role || 'master';
       const roleProfile = await getRoleProfile(role);
+      const resolvedPerms = resolveUserPermissions(roleProfile, admin.menu_overrides_json);
       const isMobile = req.baseUrl === '/api/mobile' || (req.originalUrl || '').startsWith('/api/mobile/');
       const tv = Number(admin.token_version || 1);
 
@@ -95,7 +98,8 @@ exports.login = async (req, res) => {
           session_policy: policy,
           role,
           role_name: roleProfile.name,
-          menu_permissions: roleProfile.permissions,
+          menu_permissions: resolvedPerms.menu_permissions,
+          menu_access: resolvedPerms.menu_access,
           username: admin.username,
           user: {
             id: admin.id,
@@ -117,7 +121,8 @@ exports.login = async (req, res) => {
         expires_at: new Date(Date.now() + ttlMs).toISOString(),
         role,
         role_name: roleProfile.name,
-        menu_permissions: roleProfile.permissions,
+        menu_permissions: resolvedPerms.menu_permissions,
+        menu_access: resolvedPerms.menu_access,
         username: admin.username,
         user: {
           id: admin.id,
@@ -184,6 +189,9 @@ const ROLE_CODE_REGEX = /^[a-z0-9][a-z0-9_-]{1,31}$/;
 exports.getAuthMe = async (req, res) => {
   try {
     const roleProfile = await getRoleProfile(req.user?.role || 'staff');
+    const resolvedPerms = req.user?.menu_access
+      ? { menu_permissions: req.user.menu_permissions, menu_access: req.user.menu_access }
+      : resolveUserPermissions(roleProfile, null);
     res.json({
       success: true,
       data: {
@@ -192,7 +200,8 @@ exports.getAuthMe = async (req, res) => {
         role: roleProfile.code,
         role_name: roleProfile.name,
         role_color: roleProfile.color,
-        menu_permissions: roleProfile.permissions,
+        menu_permissions: resolvedPerms.menu_permissions,
+        menu_access: resolvedPerms.menu_access,
         menu_catalog: MENU_CATALOG,
       },
     });
@@ -205,14 +214,29 @@ exports.getAuthMe = async (req, res) => {
 exports.listAdmins = async (req, res) => {
   try {
     const rows = await query.all(
-      `SELECT a.id, a.username, a.role,
+      `SELECT a.id, a.username, a.role, a.menu_overrides_json,
               COALESCE(r.name, a.role) AS role_name,
               COALESCE(r.color, '#6366f1') AS role_color
        FROM admins a
        LEFT JOIN roles r ON r.code = a.role
        ORDER BY a.id ASC`
     );
-    res.json({ success: true, data: rows });
+    const roles = await listAllRoles();
+    const roleMap = new Map(roles.map((r) => [r.code, r]));
+    const data = rows.map((row) => {
+      const roleProfile = roleMap.get(row.role) || { code: row.role, permissions: [] };
+      const resolved = resolveUserPermissions(roleProfile, row.menu_overrides_json);
+      return {
+        id: row.id,
+        username: row.username,
+        role: row.role,
+        role_name: row.role_name,
+        role_color: row.role_color,
+        menu_overrides: resolved.menu_overrides,
+        menu_access: resolved.menu_access,
+      };
+    });
+    res.json({ success: true, data });
   } catch (err) {
     console.error(err);
     res.status(500).json({ success: false, message: 'Server error.' });
@@ -221,7 +245,7 @@ exports.listAdmins = async (req, res) => {
 
 exports.createAdmin = async (req, res) => {
   try {
-    const { username, password, role } = req.body || {};
+    const { username, password, role, menu_overrides } = req.body || {};
     const cleanUsername = typeof username === 'string' ? username.trim() : '';
     const cleanRole = typeof role === 'string' ? role.trim().toLowerCase() : '';
     if (!cleanUsername || typeof password !== 'string' || !password || !cleanRole) {
@@ -242,13 +266,21 @@ exports.createAdmin = async (req, res) => {
       return res.status(409).json({ success: false, message: 'Username sudah digunakan.' });
     }
     const hashed = hashPassword(password);
+    const cleanOverrides = cleanRole === 'master' ? {} : sanitizeMenuOverrides(menu_overrides);
+    const overridesJson = Object.keys(cleanOverrides).length > 0 ? JSON.stringify(cleanOverrides) : null;
     const result = await query.run(
-      'INSERT INTO admins (username, password, role) VALUES (?, ?, ?)',
-      [cleanUsername, hashed, cleanRole]
+      'INSERT INTO admins (username, password, role, menu_overrides_json) VALUES (?, ?, ?, ?)',
+      [cleanUsername, hashed, cleanRole, overridesJson]
     );
     res.json({
       success: true,
-      data: { id: result.id, username: cleanUsername, role: cleanRole, role_name: roleRow.name },
+      data: {
+        id: result.id,
+        username: cleanUsername,
+        role: cleanRole,
+        role_name: roleRow.name,
+        menu_overrides: cleanOverrides,
+      },
       message: `User "${cleanUsername}" (${roleRow.name}) berhasil dibuat.`,
     });
   } catch (err) {
@@ -279,6 +311,38 @@ exports.updateAdminRole = async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ success: false, message: 'Server error.' });
+  }
+};
+
+exports.updateAdminPermissions = async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    const target = await query.get('SELECT id, username, role FROM admins WHERE id = ?', [id]);
+    if (!target) {
+      return res.status(404).json({ success: false, message: 'Akun user tidak ditemukan.' });
+    }
+    if (target.role === 'master') {
+      return res.status(400).json({ success: false, message: 'Hak akses akun Master selalu penuh dan tidak dapat dibatasi.' });
+    }
+    const cleanOverrides = sanitizeMenuOverrides(req.body?.menu_overrides);
+    const overridesJson = Object.keys(cleanOverrides).length > 0 ? JSON.stringify(cleanOverrides) : null;
+    await query.run('UPDATE admins SET menu_overrides_json = ? WHERE id = ?', [overridesJson, id]);
+    const roleProfile = await getRoleProfile(target.role);
+    const resolved = resolveUserPermissions(roleProfile, cleanOverrides);
+    res.json({
+      success: true,
+      data: {
+        id: target.id,
+        username: target.username,
+        menu_overrides: resolved.menu_overrides,
+        menu_access: resolved.menu_access,
+        menu_permissions: resolved.menu_permissions,
+      },
+      message: `Hak akses custom untuk "${target.username}" berhasil disimpan.`,
+    });
+  } catch (err) {
+    console.error('updateAdminPermissions error:', err);
+    res.status(500).json({ success: false, message: 'Gagal menyimpan hak akses user.' });
   }
 };
 

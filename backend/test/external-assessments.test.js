@@ -64,4 +64,29 @@ describe('External Assessments (MathSimple & AppKaryawanBaru)', () => {
     assert.equal(list.status, 200);
     assert.ok(list.body.data.length >= 3);
   });
+
+  it('includes linked externalAssessments in GET /api/candidates/:id', async () => {
+    const candRes = await api.post('/api/candidates').send({
+      name: 'Kandidat Eksternal',
+      phone: '081299988877',
+    });
+    assert.equal(candRes.status, 201);
+    const candidateId = candRes.body.candidateId;
+
+    const eaRes = await api.post('/api/external-assessments').send({
+      source: 'MathSimple',
+      candidate_id: candidateId,
+      math_correct: 27,
+      math_total: 30,
+      tab_switches: 0,
+    });
+    assert.equal(eaRes.status, 201);
+
+    const detailRes = await api.get(`/api/candidates/${candidateId}`);
+    assert.equal(detailRes.status, 200);
+    assert.ok(Array.isArray(detailRes.body.candidate.externalAssessments));
+    assert.equal(detailRes.body.candidate.externalAssessments.length, 1);
+    assert.equal(detailRes.body.candidate.externalAssessments[0].source, 'MathSimple');
+    assert.equal(detailRes.body.candidate.externalAssessments[0].math_score, 90);
+  });
 });

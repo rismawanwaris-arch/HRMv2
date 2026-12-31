@@ -189,7 +189,7 @@ function CandidateList({ onSelectCandidate, setView }) {
         if (editingCandidateId) {
           alert('Profil pelamar berhasil diperbarui!');
         } else {
-          alert(`Kandidat berhasil ditambahkan!\nKode Akses Ujian: ${data.accessCode}`);
+          alert('Kandidat berhasil ditambahkan!');
         }
         setIsModalOpen(false);
         setEditingCandidateId(null);

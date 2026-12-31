@@ -101,6 +101,7 @@ exports.me = async (req, res) => {
       role,
       role_name: req.user?.role_name || role,
       menu_permissions: menuPerms,
+      menu_access: req.user?.menu_access || {},
       session_id: req.user?.sid || null,
       session_expires_at: req.user?.session_expires_at || null,
       server_time: new Date().toISOString(),

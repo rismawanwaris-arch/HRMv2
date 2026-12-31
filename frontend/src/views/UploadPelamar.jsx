@@ -276,7 +276,7 @@ export default function UploadPelamar({ setView, onSelectCandidate }) {
               Import Respon Google Form ke Database Pelamar
             </h2>
             <p style={{ fontSize: '13px', color: 'var(--text-secondary)', marginBottom: '24px', lineHeight: 1.6 }}>
-              Bagikan link Google Form ke calon karyawan. Setelah terisi, unduh spreadsheet respon dari Google Sheets/Excel lalu upload file (<code style={{ background: 'var(--bg-secondary)', padding: '2px 6px', borderRadius: '4px' }}>.xlsx</code> / <code style={{ background: 'var(--bg-secondary)', padding: '2px 6px', borderRadius: '4px' }}>.csv</code>) di sini. Sistem akan otomatis memasukkan semua pelamar dan men-generate kode unik akses ujian online.
+              Bagikan link Google Form ke calon karyawan. Setelah terisi, unduh spreadsheet respon dari Google Sheets/Excel lalu upload file (<code style={{ background: 'var(--bg-secondary)', padding: '2px 6px', borderRadius: '4px' }}>.xlsx</code> / <code style={{ background: 'var(--bg-secondary)', padding: '2px 6px', borderRadius: '4px' }}>.csv</code>) di sini. Sistem akan otomatis memasukkan semua pelamar ke database rekrutmen.
             </p>
 
             {/* Workflow Info Box */}
@@ -295,7 +295,7 @@ export default function UploadPelamar({ setView, onSelectCandidate }) {
                 <li>Kirim link Google Form ke calon karyawan untuk mengisi biodata.</li>
                 <li>Di Google Form, buka tab <strong>"Responses"</strong> ➔ Klik <strong>"Download responses (.csv)"</strong> atau <strong>"Open in Sheets" ➔ File ➔ Download ➔ Microsoft Excel (.xlsx)</strong>.</li>
                 <li>Unggah file tersebut pada formulir di bawah. Nama kolom Google Form akan otomatis dicocokkan dengan database sistem HRM.</li>
-                <li>Pelamar langsung terdaftar di sistem dengan kode akses ujian tertulis masing-masing!</li>
+                <li>Pelamar langsung terdaftar di sistem dan siap diproses pada tahap seleksi!</li>
               </ol>
             </div>
 
@@ -392,7 +392,7 @@ export default function UploadPelamar({ setView, onSelectCandidate }) {
                     {excelResult.candidates.map(c => (
                       <div key={c.id} style={{ fontSize: '12px', color: 'var(--text-primary)', display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid var(--border-color)' }}>
                         <span>{c.name}</span>
-                        <code style={{ color: 'var(--color-warning)', fontWeight: 700 }}>{c.access_code}</code>
+                        <span style={{ color: 'var(--color-success)', fontWeight: 700, fontSize: '11px' }}>Terdaftar (#{c.id})</span>
                       </div>
                     ))}
                   </div>
@@ -482,7 +482,7 @@ export default function UploadPelamar({ setView, onSelectCandidate }) {
                     ✅ {submitResult.message}
                   </div>
                   <div style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
-                    Pelamar ID: <strong>#{submitResult.candidateId}</strong> • Kode Akses Ujian Online: <code style={{ fontSize: '14px', fontWeight: 700, background: 'var(--bg-surface)', padding: '2px 8px', borderRadius: '4px', color: 'var(--color-warning)', border: '1px solid var(--border-color)' }}>{submitResult.accessCode}</code>
+                    Pelamar ID: <strong>#{submitResult.candidateId}</strong> • Status: <strong style={{ color: 'var(--color-success)' }}>Terdaftar di Pipeline</strong>
                   </div>
                   {submitResult.uploadedDocuments && submitResult.uploadedDocuments.length > 0 && (
                     <div style={{ marginTop: '10px', fontSize: '12px', color: 'var(--text-muted)' }}>

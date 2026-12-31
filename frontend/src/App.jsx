@@ -88,6 +88,16 @@ function App() {
     } catch {}
     return null;
   });
+  const [menuAccess, setMenuAccess] = useState(() => {
+    try {
+      const raw = localStorage.getItem('auth_menu_access');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return null;
+  });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Sidebar collapse & resize state (desktop/tablet responsive)
@@ -162,6 +172,7 @@ function App() {
   const [pwSuccess, setPwSuccess] = useState('');
   const [pwSubmitting, setPwSubmitting] = useState(false);
   const pwCloseTimerRef = useRef(null);
+  const readOnlyContainerRef = useRef(null);
 
   // Theme state
   const [theme, setTheme] = useState(() => localStorage.getItem('app_theme') || 'dark');
@@ -184,10 +195,12 @@ function App() {
     localStorage.removeItem('auth_role');
     localStorage.removeItem('auth_role_name');
     localStorage.removeItem('auth_menu_permissions');
+    localStorage.removeItem('auth_menu_access');
     setIsAuthenticated(false);
     setCurrentUsername('');
     setCurrentRole('master');
     setMenuPermissions(null);
+    setMenuAccess(null);
     setShowProfileModal(false);
     setMobileMenuOpen(false);
     setSelectedCandidateId(null);
@@ -249,6 +262,10 @@ function App() {
           localStorage.setItem('auth_menu_permissions', JSON.stringify(res.data.menu_permissions));
           setMenuPermissions(res.data.menu_permissions);
         }
+        if (res.data.menu_access && typeof res.data.menu_access === 'object') {
+          localStorage.setItem('auth_menu_access', JSON.stringify(res.data.menu_access));
+          setMenuAccess(res.data.menu_access);
+        }
       }
     } catch {
       // auth:expired handler handles invalid tokens automatically
@@ -261,7 +278,7 @@ function App() {
     }
   }, [isAuthenticated, refreshAuthProfile]);
 
-  const handleLogin = (token, username, role = 'master', perms = null, roleName = null) => {
+  const handleLogin = (token, username, role = 'master', perms = null, roleName = null, accessMap = null) => {
     localStorage.setItem('auth_token', token);
     localStorage.setItem('auth_username', username);
     localStorage.setItem('auth_role', role);
@@ -272,6 +289,13 @@ function App() {
     } else {
       localStorage.removeItem('auth_menu_permissions');
       setMenuPermissions(null);
+    }
+    if (accessMap && typeof accessMap === 'object') {
+      localStorage.setItem('auth_menu_access', JSON.stringify(accessMap));
+      setMenuAccess(accessMap);
+    } else {
+      localStorage.removeItem('auth_menu_access');
+      setMenuAccess(null);
     }
     setIsAuthenticated(true);
     setCurrentUsername(username);
@@ -284,6 +308,43 @@ function App() {
     if (currentRole === 'master') return true;
     if (Array.isArray(menuPermissions)) return menuPermissions.includes(key);
     return legacyFallback;
+  };
+
+  const canEdit = (key) => {
+    if (currentRole === 'master') return true;
+    if (!key) return false;
+    if (menuAccess && typeof menuAccess === 'object') {
+      return menuAccess[key] === 'edit';
+    }
+    return true;
+  };
+
+  const VIEW_TO_MENU = {
+    dashboard: 'dashboard',
+    'recruitment-dashboard': 'rekrutmen',
+    'upload-pelamar': 'rekrutmen',
+    candidates: 'rekrutmen',
+    detail: 'rekrutmen',
+    'pipeline-settings': 'rekrutmen',
+    'external-assessments': 'rekrutmen',
+    employees: 'karyawan',
+    'resigned-employees': 'karyawan',
+    'employee-legacy': 'karyawan',
+    branches: 'cabang',
+    settings: 'settings',
+    'dropdown-settings': 'dropdown_settings',
+    'user-management': 'user_management',
+    attendance: 'absensi',
+    payroll: 'payroll',
+    'laporan-konter': 'laporan',
+    'laporan-gudang': 'laporan',
+    'laporan-konsolidasi': 'laporan',
+    discipline: 'disiplin',
+    leaves: 'cuti',
+    loans: 'pinjaman',
+    claims: 'klaim',
+    'outlet-activity': 'aktivitas_outlet',
+    assets: 'assets',
   };
 
   const canAccess = {
@@ -304,6 +365,35 @@ function App() {
     aktivitas_outlet: hasMenu('aktivitas_outlet', true),
     assets:           hasMenu('assets', true),
   };
+
+  const activeMenuKey = VIEW_TO_MENU[view];
+  const isCurrentViewReadOnly = Boolean(activeMenuKey && canAccess[activeMenuKey] && !canEdit(activeMenuKey));
+
+  useEffect(() => {
+    const el = readOnlyContainerRef.current;
+    if (!el || !isCurrentViewReadOnly) return undefined;
+    const SAFE_RE = /\b(lihat|detail|cari|filter|tutup|batal|kembali|export|unduh|download|cetak|print|pdf|excel|csv|refresh|muat ulang|sebelumnya|berikutnya|prev|next)\b/i;
+    const MUTATE_RE = /(^\s*\+|\b(tambah|edit|ubah|hapus|delete|simpan|save|import|upload|unggah|setujui|approve|tolak|reject|gugurkan|promote|bayar|mutasi|servis|selesaikan|kirim|buat)\b)/i;
+    const applyReadOnly = () => {
+      el.querySelectorAll('button').forEach((btn) => {
+        const txt = (btn.textContent || '').trim();
+        if (!txt || SAFE_RE.test(txt)) return;
+        if (MUTATE_RE.test(txt)) {
+          btn.disabled = true;
+          btn.title = 'Mode Lihat Saja (Read-Only)';
+          btn.style.opacity = '0.45';
+          btn.style.cursor = 'not-allowed';
+        }
+      });
+      el.querySelectorAll('input[type="file"]').forEach((inp) => {
+        inp.disabled = true;
+      });
+    };
+    applyReadOnly();
+    const obs = new MutationObserver(applyReadOnly);
+    obs.observe(el, { childList: true, subtree: true });
+    return () => obs.disconnect();
+  }, [isCurrentViewReadOnly, view]);
 
   const handleChangePassword = async (e) => {
     e.preventDefault();
@@ -403,6 +493,7 @@ function App() {
           <CandidateDetail
             candidateId={selectedCandidateId}
             onBack={() => navigate('candidates')}
+            setView={navigate}
           />
         ) : <Denied />;
       case 'branches':
@@ -853,7 +944,29 @@ function App() {
       {/* Admin Content Area */}
       <main className="main-content">
         <ErrorBoundary key={view}>
-          <div key={view} className="view-transition-wrapper">
+          <div
+            key={view}
+            ref={readOnlyContainerRef}
+            className={`view-transition-wrapper${isCurrentViewReadOnly ? ' view-readonly-container' : ''}`}
+          >
+            {isCurrentViewReadOnly && (
+              <div style={{
+                marginBottom: '16px',
+                padding: '10px 16px',
+                borderRadius: '10px',
+                background: 'rgba(245, 158, 11, 0.12)',
+                border: '1px solid rgba(245, 158, 11, 0.35)',
+                color: '#f59e0b',
+                fontSize: '12.5px',
+                fontWeight: 700,
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+              }}>
+                <span>👁️</span>
+                <span>Mode Lihat Saja (Read-Only) — Akun Anda hanya memiliki izin melihat data pada menu ini dan tidak dapat menambah, mengubah, atau menghapus data.</span>
+              </div>
+            )}
             {renderView()}
           </div>
         </ErrorBoundary>

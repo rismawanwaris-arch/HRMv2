@@ -33,7 +33,7 @@ const DOCUMENT_SLOTS = [
   { key: 'lainnya', label: 'Dokumen Tambahan', desc: 'Sertifikat / berkas pendukung' }
 ];
 
-function CandidateDetail({ candidateId, onBack }) {
+function CandidateDetail({ candidateId, onBack, setView }) {
   const [candidate, setCandidate] = useState(null);
   const [stages, setStages] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -259,29 +259,6 @@ function CandidateDetail({ candidateId, onBack }) {
     }
   };
 
-  // Helper for copy exam link (HTTPS + HTTP fallback)
-  const copyExamLink = async () => {
-    const link = `${window.location.origin}/test?code=${encodeURIComponent(candidate.access_code || '')}`;
-    try {
-      if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(link);
-      } else {
-        const el = document.createElement('textarea');
-        el.value = link;
-        el.style.position = 'fixed';
-        el.style.opacity = '0';
-        document.body.appendChild(el);
-        el.focus();
-        el.select();
-        document.execCommand('copy');
-        document.body.removeChild(el);
-      }
-      alert('Tautan Ujian Online disalin ke clipboard:\n' + link);
-    } catch {
-      alert('Salin tautan secara manual:\n' + link);
-    }
-  };
-
   const calcHRDWeightedScore = (s) => {
     const val = ((Number(s.score_integritas) || 0) * 0.25) +
                 ((Number(s.score_pelayanan) || 0) * 0.20) +
@@ -390,10 +367,6 @@ function CandidateDetail({ candidateId, onBack }) {
               <span className="profile-meta-label">Buta Warna</span>
               <span className="profile-meta-val">{candidate.color_blind_test || '-'}</span>
             </div>
-            <div className="profile-meta-item">
-              <span className="profile-meta-label">Kode Akses</span>
-              <span className="profile-meta-val" style={{ fontFamily: 'monospace', color: 'var(--color-info)' }}>{candidate.access_code || '-'}</span>
-            </div>
           </div>
 
           {candidate.status === 'Active' && (
@@ -422,7 +395,7 @@ function CandidateDetail({ candidateId, onBack }) {
               case 'admin':
                 return <Stage1Admin candidate={candidate} stageId={currentStageConfig.id} stageData={stage1Data} setStageData={setStage1Data} documents={documents} documentSlots={DOCUMENT_SLOTS} uploadingDocKey={uploadingDocKey} handleFileUpload={handleFileUpload} handleFilePreview={handleFilePreview} handleFileDelete={handleFileDelete} handleStageSubmit={handleStageSubmit} submitting={submitting} />;
               case 'written':
-                return <Stage2Written candidate={candidate} stageId={currentStageConfig.id} stageData={stage2Data} setStageData={setStage2Data} handleStageSubmit={handleStageSubmit} copyExamLink={copyExamLink} submitting={submitting} />;
+                return <Stage2Written candidate={candidate} stageId={currentStageConfig.id} stageData={stage2Data} setStageData={setStage2Data} handleStageSubmit={handleStageSubmit} setView={setView} submitting={submitting} />;
               case 'simulation':
                 return <Stage3Simulation candidate={candidate} stageId={currentStageConfig.id} stageData={stage3Data} setStageData={setStage3Data} handleStageSubmit={handleStageSubmit} submitting={submitting} />;
               case 'interview_hrd':

@@ -16,7 +16,7 @@ function Stage6MCU({ candidate, stageId = 6, stageData, setStageData, handleStag
       <div className="eval-title">
         <span>Tahap 6: Evaluasi & Tes Pasca Training</span>
         <span className={`badge ${stageData.passed ? 'badge-hired' : 'badge-active'}`}>
-          {stageData.passed ? 'Lolos' : 'Menunggu Ujian'}
+          {stageData.passed ? 'Lolos' : 'Belum Dinilai'}
         </span>
       </div>
 
@@ -66,12 +66,7 @@ function Stage6MCU({ candidate, stageId = 6, stageData, setStageData, handleStag
         </div>
       ) : (
         <div>
-          <div style={{ textAlign: 'center', padding: '24px 0', border: '1px dashed var(--border-color)', borderRadius: '12px', marginBottom: '32px' }}>
-            <p style={{ color: 'var(--text-secondary)' }}>Kandidat belum dievaluasi pada portal training.</p>
-            <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '8px' }}>Gunakan "Portal Ujian Training" di sidebar, atau masukkan nilai rata-rata secara manual di bawah jika dilakukan offline.</p>
-          </div>
-
-          <h3 style={{ fontSize: '16px', marginBottom: '16px' }}>Input Hasil Manual (Offline)</h3>
+          <h3 style={{ fontSize: '16px', marginBottom: '16px' }}>Input Hasil Evaluasi Pasca Training</h3>
           <div className="form-grid" style={{ marginBottom: '24px' }}>
             <div className="form-group">
               <label>Skor Rata-rata Uji Pasca Training (Skala 0 - 10)</label>

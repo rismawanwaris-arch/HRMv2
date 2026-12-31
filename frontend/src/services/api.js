@@ -688,6 +688,7 @@ export const adminApi = {
   list: () => api.get('/admins'),
   create: (data) => api.post('/admins', data),
   updateRole: (id, role) => api.put(`/admins/${id}/role`, { role }),
+  updatePermissions: (id, menu_overrides) => api.put(`/admins/${id}/permissions`, { menu_overrides }),
   resetPassword: (id, newPassword) => api.put(`/admins/${id}/reset-password`, { newPassword }),
   revokeSessions: (id) => api.post(`/admins/${id}/revoke-sessions`, {}),
   delete: (id) => api.delete(`/admins/${id}`),

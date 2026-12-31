@@ -41,6 +41,7 @@ router.get('/auth/me', authenticateToken, authController.getAuthMe);
 router.get('/admins', authenticateToken, requireRole('master'), authController.listAdmins);
 router.post('/admins', authenticateToken, auditLog, requireRole('master'), authController.createAdmin);
 router.put('/admins/:id/role', authenticateToken, auditLog, requireRole('master'), authController.updateAdminRole);
+router.put('/admins/:id/permissions', authenticateToken, auditLog, requireRole('master'), authController.updateAdminPermissions);
 router.put('/admins/:id/reset-password', authenticateToken, auditLog, requireRole('master'), authController.resetAdminPassword);
 router.post('/admins/:id/revoke-sessions', authenticateToken, auditLog, requireRole('master'), authController.revokeAdminSessions);
 router.delete('/admins/:id', authenticateToken, auditLog, requireRole('master'), authController.deleteAdmin);

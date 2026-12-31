@@ -109,11 +109,75 @@ async function listAllRoles() {
   }));
 }
 
+const VALID_OVERRIDE_MODES = new Set(['none', 'view', 'edit']);
+
+function sanitizeMenuOverrides(raw) {
+  let obj = raw;
+  if (typeof raw === 'string') {
+    if (!raw.trim()) return {};
+    try {
+      obj = JSON.parse(raw);
+    } catch {
+      return {};
+    }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return {};
+  const out = {};
+  for (const [k, v] of Object.entries(obj)) {
+    const key = String(k || '').trim();
+    const mode = String(v || '').trim().toLowerCase();
+    if (VALID_MENU_SET.has(key) && VALID_OVERRIDE_MODES.has(mode)) {
+      out[key] = mode;
+    }
+  }
+  return out;
+}
+
+function resolveUserPermissions(roleProfile, menuOverridesRaw = null) {
+  const roleCode = String(roleProfile?.code || 'staff').trim().toLowerCase();
+  if (roleCode === 'master') {
+    const menuAccess = {};
+    for (const key of ALL_MENU_KEYS) {
+      menuAccess[key] = 'edit';
+    }
+    return {
+      menu_overrides: {},
+      menu_access: menuAccess,
+      menu_permissions: [...ALL_MENU_KEYS],
+    };
+  }
+
+  const baseSet = new Set(Array.isArray(roleProfile?.permissions) ? roleProfile.permissions : []);
+  const overrides = sanitizeMenuOverrides(menuOverridesRaw);
+  const menuAccess = {};
+  const menuPermissions = [];
+
+  for (const key of ALL_MENU_KEYS) {
+    const override = overrides[key];
+    let effective = baseSet.has(key) ? 'edit' : 'none';
+    if (override === 'none' || override === 'view' || override === 'edit') {
+      effective = override;
+    }
+    if (effective === 'view' || effective === 'edit') {
+      menuAccess[key] = effective;
+      menuPermissions.push(key);
+    }
+  }
+
+  return {
+    menu_overrides: overrides,
+    menu_access: menuAccess,
+    menu_permissions: menuPermissions,
+  };
+}
+
 module.exports = {
   MENU_CATALOG,
   ALL_MENU_KEYS,
   VALID_MENU_SET,
   sanitizePermissions,
+  sanitizeMenuOverrides,
+  resolveUserPermissions,
   parseRoleRow,
   getRoleProfile,
   listAllRoles,

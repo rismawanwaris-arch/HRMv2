@@ -156,13 +156,17 @@ exports.getCandidateDetail = async (req, res) => {
     const ob = await query.get('SELECT * FROM onboarding WHERE candidate_id = ?', [candidateId]);
     const docs = await query.all('SELECT * FROM candidate_documents WHERE candidate_id = ? ORDER BY id DESC', [candidateId]);
     const genericEvals = await query.all('SELECT * FROM stage_generic_evaluations WHERE candidate_id = ?', [candidateId]);
+    const externalAssessments = await query.all(
+      'SELECT * FROM external_assessments WHERE candidate_id = ? ORDER BY created_at DESC, id DESC',
+      [candidateId]
+    );
 
     res.json({
       success: true,
       candidate: {
         ...candidate,
         stage1: s1, stage2: s2, stage3: s3, stage4: s4, stage5: s5, stage6: s6, stage7: s7,
-        onboarding: ob, documents: docs, genericEvaluations: genericEvals
+        onboarding: ob, documents: docs, genericEvaluations: genericEvals, externalAssessments
       }
     });
   } catch (error) {

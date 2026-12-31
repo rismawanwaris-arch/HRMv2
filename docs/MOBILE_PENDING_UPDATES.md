@@ -10,6 +10,12 @@ Dokumen ini menjadi catatan tunggal setiap perubahan fitur/API di Website & Back
 
 ## Antrean Update Saat Ini
 
+- [ ] **`[OPSIONAL]` Hak Akses Individual Per-User (Lihat Saja / Read-Only vs Lihat & Edit)** *(2026-12-31)*
+  - **Ringkasan:** Website & Backend kini mendukung pengaturan hak akses per individu (`menu_overrides_json`) di atas level/role: `Ikuti Level`, `Tidak Ada`, `Lihat Saja` (`view`), atau `Lihat & Edit` (`edit`). Endpoint `POST /api/mobile/login`, `POST /api/login`, `GET /api/auth/me`, dan `GET /api/mobile/me` tetap mengembalikan `menu_permissions` (array) dan kini menyertakan `menu_access` (peta `{ [menuKey]: 'view' | 'edit' }`). Jika user berstatus `view` mengirim mutasi (`POST`/`PUT`/`PATCH`/`DELETE`), backend menolak dengan `403` (`code: 'READ_ONLY_ACCESS'`). **100% *backward compatible*** dengan APK lama.
+  - **Yang perlu dilakukan di Flutter (opsional):**
+    1. Baca `menu_access` dari `/api/mobile/login` atau `/api/mobile/me` bila ingin menyembunyikan tombol tambah/edit/hapus di Flutter untuk menu yang berstatus `'view'`.
+    2. Tangani respons `403 READ_ONLY_ACCESS` dengan menampilkan pesan dari `message` server.
+
 - [ ] **`[OPSIONAL]` Jadwal Shift Khusus Staff (Non-CS) & Target Group `staff` di Tanggal Spesial** *(2026-12-30)*
   - **Ringkasan:** Website & Backend kini mendukung pengaturan jam kerja khusus **Staff (Non-CS)** (Senin–Jumat default `08:00–16:00`, Sabtu `09:00–16:00`, Minggu `08:00–16:00`) serta opsi `target_group: 'staff'` pada Tanggal Spesial. Karyawan CS tetap mengikuti aturan 3 Shift CS dan tidak terdeteksi sebagai Staff. Endpoint `GET /api/mobile/master-data` kini menyertakan `staff_shift_schedule`, sedangkan `GET /api/attendance/daily` mengembalikan `staff_schedule` dan flag `is_staff`. **100% *backward compatible*** dengan APK lama.
   - **Yang perlu dilakukan di Flutter (opsional):**

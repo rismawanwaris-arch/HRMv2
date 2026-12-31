@@ -22,6 +22,11 @@ export default function UserManagement({ onPermissionsUpdated }) {
   const [resetPasswordVal, setResetPasswordVal] = useState('');
   const [savingReset, setSavingReset] = useState(false);
 
+  // Per-user custom permissions modal state
+  const [permTarget, setPermTarget] = useState(null);
+  const [permDraft, setPermDraft] = useState({});
+  const [savingPerms, setSavingPerms] = useState(false);
+
   // Roles & Menu Catalog state
   const [roles, setRoles] = useState([]);
   const [menuCatalog, setMenuCatalog] = useState([]);
@@ -425,10 +430,19 @@ export default function UserManagement({ onPermissionsUpdated }) {
                         {u.username.charAt(0).toUpperCase()}
                       </div>
                       <div>
-                        <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)' }}>{u.username}</div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)' }}>{u.username}</span>
+                          {u.role !== 'master' && u.menu_overrides && Object.keys(u.menu_overrides).length > 0 && (
+                            <span style={{ fontSize: '10.5px', fontWeight: 700, padding: '2px 7px', borderRadius: '999px', background: 'rgba(245,158,11,0.16)', color: '#f59e0b', border: '1px solid rgba(245,158,11,0.35)' }}>
+                              Custom ({Object.keys(u.menu_overrides).length} menu)
+                            </span>
+                          )}
+                        </div>
                         <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
                           Level: <strong style={{ color: accent }}>{roleObj?.name || u.role_name || u.role}</strong>
-                          {roleObj ? ` · ${roleObj.permissions.length} menu aktif` : ''}
+                          {u.menu_access
+                            ? ` · ${Object.keys(u.menu_access).length} menu (${Object.values(u.menu_access).filter((v) => v === 'view').length} lihat saja)`
+                            : (roleObj ? ` · ${roleObj.permissions.length} menu aktif` : '')}
                         </div>
                       </div>
                     </div>
@@ -454,6 +468,19 @@ export default function UserManagement({ onPermissionsUpdated }) {
                           </option>
                         ))}
                       </select>
+
+                      {u.role !== 'master' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPermTarget(u);
+                            setPermDraft({ ...(u.menu_overrides || {}) });
+                          }}
+                          style={{ padding: '6px 10px', borderRadius: '7px', border: '1px solid rgba(59,130,246,0.4)', background: 'rgba(59,130,246,0.12)', color: '#60a5fa', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          🛡️ Hak Akses
+                        </button>
+                      )}
 
                       <button
                         type="button"
@@ -843,6 +870,179 @@ export default function UserManagement({ onPermissionsUpdated }) {
                 </button>
               </div>
             </form>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* ── MODAL: HAK AKSES CUSTOM PER USER ── */}
+      {permTarget && createPortal(
+        <div
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.72)', backdropFilter: 'blur(4px)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 3000, padding: '16px' }}
+          onClick={() => !savingPerms && setPermTarget(null)}
+        >
+          <div className="card" style={{ width: '100%', maxWidth: '720px', maxHeight: '88vh', display: 'flex', flexDirection: 'column', background: 'var(--bg-surface-opaque)' }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', marginBottom: '12px' }}>
+              <div>
+                <h3 style={{ margin: '0 0 4px', fontSize: '16px', fontWeight: 800, color: 'var(--text-primary)' }}>
+                  🛡️ Hak Akses Individual: {permTarget.username}
+                </h3>
+                <p style={{ margin: 0, fontSize: '12px', color: 'var(--text-muted)' }}>
+                  Atur apakah user ini hanya bisa <strong>Lihat Saja</strong> atau <strong>Lihat &amp; Edit</strong> per menu (menimpa default level <strong>{permTarget.role_name || permTarget.role}</strong>).
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={savingPerms}
+                onClick={() => setPermTarget(null)}
+                style={{ border: 'none', background: 'transparent', color: 'var(--text-muted)', fontSize: '18px', cursor: 'pointer', padding: '2px 6px' }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
+              <button
+                type="button"
+                onClick={() => setPermDraft({})}
+                style={{ padding: '5px 10px', borderRadius: '7px', border: '1px solid var(--border-color)', background: 'var(--bg-secondary)', color: 'var(--text-secondary)', fontSize: '11.5px', fontWeight: 600, cursor: 'pointer' }}
+              >
+                Reset Semua ke Default Level
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const roleObj = roles.find((r) => r.code === permTarget.role);
+                  const rolePerms = roleObj?.permissions || [];
+                  const next = {};
+                  for (const key of rolePerms) next[key] = 'view';
+                  setPermDraft(next);
+                }}
+                style={{ padding: '5px 10px', borderRadius: '7px', border: '1px solid rgba(245,158,11,0.35)', background: 'rgba(245,158,11,0.12)', color: '#f59e0b', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}
+              >
+                Jadikan Semua Menu Level Ini &quot;Lihat Saja&quot;
+              </button>
+            </div>
+
+            <div style={{ overflowY: 'auto', flex: 1, paddingRight: '4px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              {groupedMenus.map(([groupName, items]) => (
+                <div key={groupName}>
+                  <div style={{ fontSize: '11px', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.6px', marginBottom: '6px' }}>
+                    {groupName}
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    {items.map((item) => {
+                      const roleObj = roles.find((r) => r.code === permTarget.role);
+                      const roleHas = (roleObj?.permissions || []).includes(item.key);
+                      const currentMode = permDraft[item.key] || 'inherit';
+                      const effectiveMode = currentMode === 'inherit' ? (roleHas ? 'edit' : 'none') : currentMode;
+                      const options = [
+                        { id: 'inherit', label: `Ikuti Level (${roleHas ? 'Edit' : 'Tutup'})`, color: 'var(--text-secondary)' },
+                        { id: 'none', label: 'Tidak Ada', color: '#ef4444' },
+                        { id: 'view', label: 'Lihat Saja', color: '#f59e0b' },
+                        { id: 'edit', label: 'Lihat & Edit', color: '#10b981' },
+                      ];
+                      return (
+                        <div
+                          key={item.key}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            flexWrap: 'wrap',
+                            gap: '8px',
+                            padding: '8px 12px',
+                            borderRadius: '9px',
+                            background: 'var(--bg-hover)',
+                            border: currentMode !== 'inherit' ? '1px solid rgba(59,130,246,0.4)' : '1px solid var(--border-color)',
+                          }}
+                        >
+                          <div style={{ minWidth: '180px', flex: 1 }}>
+                            <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                              {item.label}
+                              <span style={{
+                                marginLeft: '8px',
+                                fontSize: '10px',
+                                fontWeight: 700,
+                                padding: '1px 6px',
+                                borderRadius: '999px',
+                                background: effectiveMode === 'edit' ? 'rgba(16,185,129,0.15)' : effectiveMode === 'view' ? 'rgba(245,158,11,0.15)' : 'rgba(239,68,68,0.12)',
+                                color: effectiveMode === 'edit' ? '#10b981' : effectiveMode === 'view' ? '#f59e0b' : '#ef4444',
+                              }}>
+                                {effectiveMode === 'edit' ? 'Lihat & Edit' : effectiveMode === 'view' ? 'Lihat Saja' : 'Tertutup'}
+                              </span>
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                            {options.map((opt) => {
+                              const active = currentMode === opt.id;
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setPermDraft((prev) => {
+                                      const next = { ...prev };
+                                      if (opt.id === 'inherit') delete next[item.key];
+                                      else next[item.key] = opt.id;
+                                      return next;
+                                    });
+                                  }}
+                                  style={{
+                                    padding: '4px 8px',
+                                    borderRadius: '6px',
+                                    border: active ? `1px solid ${opt.color}` : '1px solid var(--border-color)',
+                                    background: active ? 'var(--bg-surface)' : 'transparent',
+                                    color: active ? opt.color : 'var(--text-muted)',
+                                    fontSize: '11px',
+                                    fontWeight: active ? 700 : 500,
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '14px', paddingTop: '12px', borderTop: '1px solid var(--border-color)' }}>
+              <button type="button" disabled={savingPerms} onClick={() => setPermTarget(null)} style={{ padding: '8px 14px', borderRadius: '8px', border: '1px solid var(--border-color)', background: 'var(--bg-secondary)', color: 'var(--text-primary)', cursor: 'pointer' }}>
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={savingPerms}
+                onClick={async () => {
+                  setSavingPerms(true);
+                  setUsersMsg(null);
+                  try {
+                    const res = await adminApi.updatePermissions(permTarget.id, permDraft);
+                    if (res.success) {
+                      setUsersMsg({ type: 'ok', text: res.message || 'Hak akses user berhasil disimpan.' });
+                      setPermTarget(null);
+                      await loadAll();
+                      if (onPermissionsUpdated) onPermissionsUpdated();
+                    } else {
+                      alert(res.message || 'Gagal menyimpan hak akses.');
+                    }
+                  } catch (err) {
+                    alert(err.message || 'Gagal menyimpan hak akses.');
+                  } finally {
+                    setSavingPerms(false);
+                  }
+                }}
+                style={{ padding: '8px 18px', borderRadius: '8px', border: 'none', background: 'var(--primary)', color: '#fff', fontWeight: 700, cursor: 'pointer' }}
+              >
+                {savingPerms ? 'Menyimpan...' : 'Simpan Hak Akses'}
+              </button>
+            </div>
           </div>
         </div>,
         document.body

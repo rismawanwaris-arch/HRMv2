@@ -32,6 +32,8 @@ function requireRole(...roles) {
  * Master role always bypasses menu restrictions.
  * @param {...string} menuKeys
  */
+const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
 function requireMenu(...menuKeys) {
   return (req, res, next) => {
     const userRole = req.user && req.user.role;
@@ -43,14 +45,27 @@ function requireMenu(...menuKeys) {
       });
     }
     if (userRole === 'master') return next();
+    const menuAccess = req.user.menu_access && typeof req.user.menu_access === 'object' ? req.user.menu_access : null;
     const perms = Array.isArray(req.user.menu_permissions) ? req.user.menu_permissions : [];
-    const allowed = menuKeys.some((k) => perms.includes(k));
-    if (!allowed) {
+    const matchedKeys = menuKeys.filter((k) => (menuAccess ? Boolean(menuAccess[k]) : perms.includes(k)));
+    if (matchedKeys.length === 0) {
       return res.status(403).json({
         success: false,
         code: 'FORBIDDEN_ROLE',
         message: 'Akses ditolak. Level user Anda tidak memiliki akses ke menu ini.',
       });
+    }
+    if (WRITE_METHODS.has(String(req.method || 'GET').toUpperCase())) {
+      const canWrite = menuAccess
+        ? matchedKeys.some((k) => menuAccess[k] === 'edit')
+        : true;
+      if (!canWrite) {
+        return res.status(403).json({
+          success: false,
+          code: 'READ_ONLY_ACCESS',
+          message: 'Akses ditolak. Akun Anda hanya memiliki izin lihat saja (read-only) untuk menu ini.',
+        });
+      }
     }
     return next();
   };

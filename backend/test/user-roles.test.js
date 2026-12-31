@@ -157,4 +157,105 @@ describe('Custom User Management & Dynamic Role Menu Permissions (RBAC)', () => 
     assert.equal((await masterApi.delete(`/api/admins/${userId}`)).status, 200);
     assert.equal((await masterApi.delete(`/api/roles/${roleCode}`)).status, 200);
   });
+
+  it('resolveUserPermissions applies per-user none/view/edit overrides and keeps master full edit', () => {
+    const { resolveUserPermissions, sanitizeMenuOverrides } = require('../utils/rolePermissions');
+    const overrides = sanitizeMenuOverrides({
+      karyawan: 'view',
+      absensi: 'none',
+      payroll: 'edit',
+      invalid_key: 'view',
+      disiplin: 'inherit',
+    });
+    assert.deepEqual(overrides, { karyawan: 'view', absensi: 'none', payroll: 'edit' });
+
+    const resolved = resolveUserPermissions(
+      { code: 'hr', permissions: ['dashboard', 'karyawan', 'absensi'] },
+      overrides
+    );
+    assert.deepEqual(resolved.menu_access, { dashboard: 'edit', karyawan: 'view', payroll: 'edit' });
+    assert.deepEqual(resolved.menu_permissions, ['dashboard', 'karyawan', 'payroll']);
+
+    const masterResolved = resolveUserPermissions({ code: 'master', permissions: ['dashboard'] }, overrides);
+    assert.equal(masterResolved.menu_access.absensi, 'edit');
+    assert.equal(masterResolved.menu_access.karyawan, 'edit');
+  });
+
+  it('Master can configure per-user read-only, none, and edit overrides that take effect immediately', async () => {
+    const username = 'ro_user_' + Date.now();
+    const createUser = await masterApi.post('/api/admins').send({
+      username,
+      password: 'Password123!',
+      role: 'hr',
+    });
+    assert.equal(createUser.status, 200);
+    const userId = createUser.body.data.id;
+
+    const loginRes = await request(app).post('/api/login').send({ username, password: 'Password123!' });
+    assert.equal(loginRes.status, 200);
+    assert.equal(loginRes.body.menu_access.karyawan, 'edit');
+    const userApi = authed(loginRes.body.token);
+
+    // Non-master cannot modify admin permissions
+    assert.equal((await userApi.put(`/api/admins/${userId}/permissions`).send({ menu_overrides: { karyawan: 'view' } })).status, 403);
+
+    // Master sets per-user overrides: karyawan=view, absensi=none, assets=edit
+    const updRes = await masterApi.put(`/api/admins/${userId}/permissions`).send({
+      menu_overrides: { karyawan: 'view', absensi: 'none', assets: 'edit', dashboard: 'inherit' },
+    });
+    assert.equal(updRes.status, 200);
+    assert.deepEqual(updRes.body.data.menu_overrides, { karyawan: 'view', absensi: 'none', assets: 'edit' });
+
+    // Takes effect immediately on next request without re-login
+    const meRes = await userApi.get('/api/auth/me');
+    assert.equal(meRes.status, 200);
+    assert.equal(meRes.body.data.menu_access.karyawan, 'view');
+    assert.equal(meRes.body.data.menu_access.assets, 'edit');
+    assert.equal(meRes.body.data.menu_access.absensi, undefined);
+    assert.ok(meRes.body.data.menu_permissions.includes('karyawan'));
+    assert.ok(meRes.body.data.menu_permissions.includes('assets'));
+    assert.ok(!meRes.body.data.menu_permissions.includes('absensi'));
+
+    // Read-only on karyawan: GET allowed, POST/PUT/DELETE blocked with READ_ONLY_ACCESS
+    assert.equal((await userApi.get('/api/staff')).status, 200);
+    for (const mut of [
+      userApi.post('/api/staff').send({ name: 'Should Fail' }),
+      userApi.put('/api/staff/1').send({ name: 'Should Fail' }),
+      userApi.delete('/api/staff/1'),
+    ]) {
+      const r = await mut;
+      assert.equal(r.status, 403);
+      assert.equal(r.body.code, 'READ_ONLY_ACCESS');
+    }
+
+    // Overridden to none on absensi: GET blocked with FORBIDDEN_ROLE
+    const absRes = await userApi.get('/api/attendance/daily?date=2026-12-30');
+    assert.equal(absRes.status, 403);
+    assert.equal(absRes.body.code, 'FORBIDDEN_ROLE');
+
+    // Overridden to edit on assets (not in hr role): GET 200 and POST reaches controller validation (400, not 403)
+    assert.equal((await userApi.get('/api/assets')).status, 200);
+    const assetPost = await userApi.post('/api/assets').send({});
+    assert.notEqual(assetPost.status, 403);
+
+    // Self-service change-password remains allowed
+    const cpRes = await userApi.post('/api/change-password').send({
+      oldPassword: 'Password123!',
+      newPassword: 'NewPassword123!',
+    });
+    assert.equal(cpRes.status, 200);
+
+    // Master account cannot be restricted
+    const listRes = await masterApi.get('/api/admins');
+    assert.equal(listRes.status, 200);
+    const masterRow = listRes.body.data.find((u) => u.role === 'master');
+    assert.ok(masterRow);
+    const restrictMaster = await masterApi.put(`/api/admins/${masterRow.id}/permissions`).send({
+      menu_overrides: { karyawan: 'view' },
+    });
+    assert.equal(restrictMaster.status, 400);
+
+    // Cleanup
+    assert.equal((await masterApi.delete(`/api/admins/${userId}`)).status, 200);
+  });
 });
