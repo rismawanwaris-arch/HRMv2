@@ -605,11 +605,18 @@ async function initDb() {
       if (!backupRuleCount || backupRuleCount.c === 0) {
         await query.run(
           'INSERT INTO backup_rate_rules (name, city, amount_per_shift, effective_from, notes) VALUES (?, ?, ?, ?, ?)',
-          ['Backup Cabang Bandung', 'Bandung', 100000, '2000-01-01', 'Tarif awal']
+          ['Backup Cabang Bandung', 'Bandung', 85000, '2000-01-01', 'Tarif backup operasional Bandung 85rb']
         );
         await query.run(
           'INSERT INTO backup_rate_rules (name, city, amount_per_shift, effective_from, notes) VALUES (?, ?, ?, ?, ?)',
           ['Backup Cabang Cimahi', 'Cimahi', 70000, '2000-01-01', 'Tarif awal']
+        );
+      } else {
+        // One-time migration: update legacy seeded Bandung default (100000 / 'Tarif awal') to 85000
+        await query.run(
+          `UPDATE backup_rate_rules
+           SET amount_per_shift = 85000, notes = 'Tarif backup operasional Bandung 85rb', updated_at = CURRENT_TIMESTAMP
+           WHERE name = 'Backup Cabang Bandung' AND city = 'Bandung' AND amount_per_shift = 100000 AND effective_from = '2000-01-01' AND notes = 'Tarif awal'`
         );
       }
 

@@ -49,12 +49,12 @@ describe('Backup Attendance & Configurable Backup Rate Rules', () => {
     replacedEmpId = e3.body.employeeId;
   });
 
-  it('seeds Bandung 100k and Cimahi 70k backup rate rules and supports adding/updating rules', async () => {
+  it('seeds Bandung 85k and Cimahi 70k backup rate rules and supports adding/updating rules', async () => {
     const listRes = await api.get('/api/settings/backup-rates');
     assert.equal(listRes.status, 200);
     const bdg = listRes.body.data.find((r) => r.city === 'Bandung');
     const cmh = listRes.body.data.find((r) => r.city === 'Cimahi');
-    assert.equal(bdg.amount_per_shift, 100000);
+    assert.equal(bdg.amount_per_shift, 85000);
     assert.equal(cmh.amount_per_shift, 70000);
 
     // Add a branch-specific override rule effective 2026-06-01
@@ -68,7 +68,7 @@ describe('Backup Attendance & Configurable Backup Rate Rules', () => {
     assert.equal(addRes.body.data.amount_per_shift, 85000);
   });
 
-  it('allows morning shift at home branch + afternoon backup at Cimahi (70k) without overwriting, and CS Sore backup at Bandung (100k)', async () => {
+  it('allows morning shift at home branch + afternoon backup at Cimahi (70k) without overwriting, and CS Sore backup at Bandung (85k)', async () => {
     // 2026-05-10: regEmpId works Pagi at Bandung A, then Siang backup at Cimahi B (rate 70k because effective_from override is 2026-06-01)
     const own = await api.put(`/api/attendance/daily/${regEmpId}/2026-05-10`).send({
       shift: 'Pagi',
@@ -89,7 +89,7 @@ describe('Backup Attendance & Configurable Backup Rate Rules', () => {
     assert.equal(bkp1.body.data.rate_amount, 70000);
     assert.equal(bkp1.body.data.status, 'Hadir');
 
-    // CS employee can backup Sore shift at Bandung A (100k)
+    // CS employee can backup Sore shift at Bandung A (85k)
     const bkpCs = await api.post('/api/attendance/backup').send({
       employee_id: csEmpId,
       date: '2026-05-10',
@@ -98,7 +98,7 @@ describe('Backup Attendance & Configurable Backup Rate Rules', () => {
       check_in_time: '16:25',
     });
     assert.equal(bkpCs.status, 201);
-    assert.equal(bkpCs.body.data.rate_amount, 100000);
+    assert.equal(bkpCs.body.data.rate_amount, 85000);
     assert.equal(bkpCs.body.data.status, 'Hadir');
 
     // Daily query returns backup_sessions with replaced_status warning when replaced employee hasn't been filled
@@ -125,8 +125,8 @@ describe('Backup Attendance & Configurable Backup Rate Rules', () => {
     assert.equal(pReg.bonus_backup, 70000);
     assert.equal(pReg.backup_shift_count, 1);
     assert.equal(pReg.take_home_pay, 2570000);
-    assert.equal(pCs.bonus_backup, 100000);
-    assert.equal(pCs.take_home_pay, 2600000);
+    assert.equal(pCs.bonus_backup, 85000);
+    assert.equal(pCs.take_home_pay, 2585000);
   });
 
   it('applies branch-specific override rate when date >= effective_from', async () => {
@@ -179,7 +179,7 @@ describe('Backup Attendance & Configurable Backup Rate Rules', () => {
       notes: 'Backup partner satu konter',
     });
     assert.equal(partnerBackup.status, 201);
-    assert.equal(partnerBackup.body.data.rate_amount, 100000);
+    assert.equal(partnerBackup.body.data.rate_amount, 85000);
 
     const daily = await api.get('/api/attendance/daily?date=2026-07-10');
     const sess = daily.body.backup_sessions.find((s) => s.id === partnerBackup.body.data.id);
