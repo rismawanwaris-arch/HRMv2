@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { settingsApi, adminApi, mobileSessionApi, branchApi } from '../services/api';
+import DesignThemeSelector from '../components/DesignThemeSelector';
 
 function CopyIconSwap({ isCopied }) {
   return (
@@ -28,7 +29,12 @@ const ROLE_COLORS = {
   staff:   { bg: 'var(--color-info-bg)', color: 'var(--color-info)', border: 'rgba(59,130,246,0.35)' },
 };
 
-export default function Settings({ currentRole = 'master' }) {
+export default function Settings({
+  currentRole = 'master',
+  uiDesign = 'default',
+  onChangeUiDesign,
+  savingUiDesign = false,
+}) {
   const [settings, setSettings] = useState({
     payroll_period_start_day: 29,
     payroll_period_end_day: 28,
@@ -884,6 +890,23 @@ export default function Settings({ currentRole = 'master' }) {
           <button type="button" onClick={loadSettingsData} className="btn btn-secondary" style={{ fontSize: '12px', padding: '6px 12px' }}>Coba Lagi</button>
         </div>
       )}
+
+      {/* Design Theme Preferences (Per User) */}
+      <div className="glass-panel" style={{ marginBottom: '24px' }}>
+        <div style={{ padding: '20px 24px', borderBottom: '1px solid var(--border-color)' }}>
+          <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: 'var(--text-primary)' }}>Tampilan & Tema Desain</h2>
+          <p style={{ margin: '4px 0 0', fontSize: '13px', color: 'var(--text-muted)' }}>
+            Pilih gaya antarmuka untuk akun Anda. Perubahan tersimpan otomatis per pengguna dan mendukung Light & Dark Mode.
+          </p>
+        </div>
+        <div style={{ padding: '24px' }}>
+          <DesignThemeSelector
+            uiDesign={uiDesign}
+            onChangeUiDesign={onChangeUiDesign}
+            saving={savingUiDesign}
+          />
+        </div>
+      </div>
 
       {/* Payroll Period Settings */}
       <div className="glass-panel" style={{ marginBottom: '24px' }}>

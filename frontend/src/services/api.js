@@ -108,6 +108,11 @@ export const authApi = {
   me: () => api.get('/auth/me'),
 
   /**
+   * Update current user's UI preferences (e.g. ui_design).
+   */
+  updatePreferences: (data) => api.put('/auth/preferences', data),
+
+  /**
    * Revoke current session on the server.
    */
   logout: () => api.post('/logout', {}),

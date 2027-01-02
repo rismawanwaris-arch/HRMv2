@@ -10,6 +10,11 @@ Dokumen ini menjadi catatan tunggal setiap perubahan fitur/API di Website & Back
 
 ## Antrean Update Saat Ini
 
+- [ ] **`[OPSIONAL]` Preferensi Tema Desain Web Per-User (`ui_design`: `default` / `liquid-glass`)** *(2027-01-02)*
+  - **Ringkasan:** Website & Backend kini menyimpan preferensi tema desain per akun pengguna (`admins.ui_design` dengan nilai `'default'` atau `'liquid-glass'`) lewat `PUT /api/auth/preferences`, serta mengembalikan `ui_design` di `POST /api/login` dan `GET /api/auth/me`. Fitur ini khusus tampilan web (`data-design="liquid-glass"`). Endpoint `/api/mobile/*` tidak berubah dan **100% *backward compatible*** dengan APK lama.
+  - **Yang perlu dilakukan di Flutter (opsional):**
+    1. Tidak ada perubahan wajib di Flutter. Jika suatu saat ingin menyinkronkan preferensi tema web dari HP, dapat membaca/mengirim `ui_design` lewat `GET /api/auth/me` dan `PUT /api/auth/preferences`.
+
 - [ ] **`[OPSIONAL]` Hak Akses Individual Per-User (Lihat Saja / Read-Only vs Lihat & Edit)** *(2026-12-31)*
   - **Ringkasan:** Website & Backend kini mendukung pengaturan hak akses per individu (`menu_overrides_json`) di atas level/role: `Ikuti Level`, `Tidak Ada`, `Lihat Saja` (`view`), atau `Lihat & Edit` (`edit`). Endpoint `POST /api/mobile/login`, `POST /api/login`, `GET /api/auth/me`, dan `GET /api/mobile/me` tetap mengembalikan `menu_permissions` (array) dan kini menyertakan `menu_access` (peta `{ [menuKey]: 'view' | 'edit' }`). Jika user berstatus `view` mengirim mutasi (`POST`/`PUT`/`PATCH`/`DELETE`), backend menolak dengan `403` (`code: 'READ_ONLY_ACCESS'`). **100% *backward compatible*** dengan APK lama.
   - **Yang perlu dilakukan di Flutter (opsional):**

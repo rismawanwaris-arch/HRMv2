@@ -84,3 +84,44 @@ test('change-password succeeds and the new password works', async () => {
     .set('Authorization', `Bearer ${relogin.body.token}`)
     .send({ oldPassword: 'brand-new-pass-1', newPassword: 'admin123' });
 });
+
+test('auth/preferences updates and persists ui_design per user', async () => {
+  const token = await login();
+
+  const initialMe = await request(app)
+    .get('/api/auth/me')
+    .set('Authorization', `Bearer ${token}`);
+  assert.equal(initialMe.status, 200);
+  assert.equal(initialMe.body.data.ui_design, 'default');
+
+  const invalid = await request(app)
+    .put('/api/auth/preferences')
+    .set('Authorization', `Bearer ${token}`)
+    .send({ ui_design: 'invalid-theme' });
+  assert.equal(invalid.status, 400);
+
+  const updated = await request(app)
+    .put('/api/auth/preferences')
+    .set('Authorization', `Bearer ${token}`)
+    .send({ ui_design: 'liquid-glass' });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.data.ui_design, 'liquid-glass');
+
+  const afterMe = await request(app)
+    .get('/api/auth/me')
+    .set('Authorization', `Bearer ${token}`);
+  assert.equal(afterMe.status, 200);
+  assert.equal(afterMe.body.data.ui_design, 'liquid-glass');
+
+  const relogin = await request(app)
+    .post('/api/login')
+    .send({ username: 'admin', password: 'admin123' });
+  assert.equal(relogin.status, 200);
+  assert.equal(relogin.body.ui_design, 'liquid-glass');
+
+  // restore default
+  await request(app)
+    .put('/api/auth/preferences')
+    .set('Authorization', `Bearer ${token}`)
+    .send({ ui_design: 'default' });
+});

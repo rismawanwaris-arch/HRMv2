@@ -68,13 +68,15 @@ async function initDb() {
         password TEXT NOT NULL,
         role TEXT NOT NULL DEFAULT 'master',
         token_version INTEGER NOT NULL DEFAULT 1,
-        menu_overrides_json TEXT DEFAULT NULL
+        menu_overrides_json TEXT DEFAULT NULL,
+        ui_design TEXT NOT NULL DEFAULT 'default'
       )
     `);
-    // Migration: add role, token_version, and menu_overrides_json columns for existing databases
+    // Migration: add role, token_version, menu_overrides_json, and ui_design columns for existing databases
     await query.run("ALTER TABLE admins ADD COLUMN role TEXT NOT NULL DEFAULT 'master'").catch(() => {});
     await query.run('ALTER TABLE admins ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1').catch(() => {});
     await query.run('ALTER TABLE admins ADD COLUMN menu_overrides_json TEXT DEFAULT NULL').catch(() => {});
+    await query.run("ALTER TABLE admins ADD COLUMN ui_design TEXT NOT NULL DEFAULT 'default'").catch(() => {});
 
     // 0.05 Custom Roles & Menu Permissions table (Dynamic RBAC)
     await query.run(`

@@ -36,6 +36,7 @@ router.post('/login', ...loginHandlers);
 router.post('/logout', authenticateToken, auditLog, authController.logout);
 router.post('/change-password', ...changePasswordHandlers);
 router.get('/auth/me', authenticateToken, authController.getAuthMe);
+router.put('/auth/preferences', authenticateToken, auditLog, authController.updatePreferences);
 
 // Admin / User management — master only
 router.get('/admins', authenticateToken, requireRole('master'), authController.listAdmins);

@@ -35,7 +35,7 @@ async function authenticateToken(req, res, next) {
 
     // Verify account still exists in database & enforce live role + token_version (instant revocation support)
     const admin = await query.get(
-      'SELECT id, username, role, COALESCE(token_version, 1) AS token_version, menu_overrides_json FROM admins WHERE username = ?',
+      "SELECT id, username, role, COALESCE(token_version, 1) AS token_version, menu_overrides_json, COALESCE(ui_design, 'default') AS ui_design FROM admins WHERE username = ?",
       [decoded.username]
     );
     if (!admin) {
@@ -105,6 +105,7 @@ async function authenticateToken(req, res, next) {
       menu_permissions: resolvedPerms.menu_permissions,
       menu_access: resolvedPerms.menu_access,
       menu_overrides: resolvedPerms.menu_overrides,
+      ui_design: admin.ui_design === 'liquid-glass' ? 'liquid-glass' : 'default',
       token_version: currentVersion,
       sid: decoded.sid || null,
       session_expires_at: sessionExpiresAt,

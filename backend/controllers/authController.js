@@ -113,6 +113,7 @@ exports.login = async (req, res) => {
 
       const ttlMs = 24 * 3600 * 1000;
       const token = generateToken(admin.username, { role, tv, aud: 'web' }, ttlMs);
+      const uiDesign = admin.ui_design === 'liquid-glass' ? 'liquid-glass' : 'default';
       res.json({
         success: true,
         message: 'Login berhasil.',
@@ -123,6 +124,7 @@ exports.login = async (req, res) => {
         role_name: roleProfile.name,
         menu_permissions: resolvedPerms.menu_permissions,
         menu_access: resolvedPerms.menu_access,
+        ui_design: uiDesign,
         username: admin.username,
         user: {
           id: admin.id,
@@ -130,6 +132,7 @@ exports.login = async (req, res) => {
           name: admin.username === 'admin' ? 'Administrator HRGA' : admin.username,
           role,
           role_name: roleProfile.name,
+          ui_design: uiDesign,
         }
       });
     } else {
@@ -203,11 +206,39 @@ exports.getAuthMe = async (req, res) => {
         menu_permissions: resolvedPerms.menu_permissions,
         menu_access: resolvedPerms.menu_access,
         menu_catalog: MENU_CATALOG,
+        ui_design: req.user?.ui_design === 'liquid-glass' ? 'liquid-glass' : 'default',
       },
     });
   } catch (err) {
     console.error('getAuthMe error:', err);
     res.status(500).json({ success: false, message: 'Gagal memuat profil sesi.' });
+  }
+};
+
+const VALID_UI_DESIGNS = new Set(['default', 'liquid-glass']);
+
+exports.updatePreferences = async (req, res) => {
+  try {
+    const adminId = req.user?.id;
+    if (!adminId) {
+      return res.status(401).json({ success: false, message: 'Sesi pengguna tidak valid.' });
+    }
+    const { ui_design } = req.body || {};
+    if (typeof ui_design !== 'string' || !VALID_UI_DESIGNS.has(ui_design)) {
+      return res.status(400).json({
+        success: false,
+        message: "Tema desain tidak valid. Pilih 'default' atau 'liquid-glass'.",
+      });
+    }
+    await query.run('UPDATE admins SET ui_design = ? WHERE id = ?', [ui_design, adminId]);
+    res.json({
+      success: true,
+      message: 'Preferensi tampilan berhasil disimpan.',
+      data: { ui_design },
+    });
+  } catch (err) {
+    console.error('updatePreferences error:', err);
+    res.status(500).json({ success: false, message: 'Gagal menyimpan preferensi tampilan.' });
   }
 };
 

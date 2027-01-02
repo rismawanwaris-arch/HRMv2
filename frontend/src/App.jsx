@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
+import DesignThemeSelector from './components/DesignThemeSelector';
 import MasterDashboard from './views/MasterDashboard';
 import HRDashboard from './views/HRDashboard';
 import CandidateList from './views/CandidateList';
@@ -174,13 +175,22 @@ function App() {
   const pwCloseTimerRef = useRef(null);
   const readOnlyContainerRef = useRef(null);
 
-  // Theme state
+  // Theme state (Light / Dark) & Design Theme state ('default' | 'liquid-glass')
   const [theme, setTheme] = useState(() => localStorage.getItem('app_theme') || 'dark');
+  const [uiDesign, setUiDesign] = useState(() => (
+    localStorage.getItem('app_ui_design') === 'liquid-glass' ? 'liquid-glass' : 'default'
+  ));
+  const [savingUiDesign, setSavingUiDesign] = useState(false);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem('app_theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-design', uiDesign);
+    localStorage.setItem('app_ui_design', uiDesign);
+  }, [uiDesign]);
 
   const handleLogout = useCallback((notifyServer = true) => {
     if (pwCloseTimerRef.current) {
@@ -196,6 +206,8 @@ function App() {
     localStorage.removeItem('auth_role_name');
     localStorage.removeItem('auth_menu_permissions');
     localStorage.removeItem('auth_menu_access');
+    localStorage.removeItem('app_ui_design');
+    setUiDesign('default');
     setIsAuthenticated(false);
     setCurrentUsername('');
     setCurrentRole('master');
@@ -246,6 +258,40 @@ function App() {
     });
   };
 
+  const handleChangeUiDesign = async (nextDesign) => {
+    const normalized = nextDesign === 'liquid-glass' ? 'liquid-glass' : 'default';
+    if (normalized === uiDesign) return true;
+    const prevDesign = uiDesign;
+    const style = document.createElement('style');
+    style.append(document.createTextNode('*,*::before,*::after{transition:none !important}'));
+    document.head.append(style);
+    document.documentElement.setAttribute('data-design', normalized);
+    localStorage.setItem('app_ui_design', normalized);
+    setUiDesign(normalized);
+    void document.body.offsetHeight;
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => style.remove());
+    });
+    setSavingUiDesign(true);
+    try {
+      const res = await authApi.updatePreferences({ ui_design: normalized });
+      if (!res?.success) {
+        setUiDesign(prevDesign);
+        localStorage.setItem('app_ui_design', prevDesign);
+        document.documentElement.setAttribute('data-design', prevDesign);
+        return false;
+      }
+      return true;
+    } catch {
+      setUiDesign(prevDesign);
+      localStorage.setItem('app_ui_design', prevDesign);
+      document.documentElement.setAttribute('data-design', prevDesign);
+      return false;
+    } finally {
+      setSavingUiDesign(false);
+    }
+  };
+
   const refreshAuthProfile = useCallback(async () => {
     if (!localStorage.getItem('auth_token')) return;
     try {
@@ -266,6 +312,10 @@ function App() {
           localStorage.setItem('auth_menu_access', JSON.stringify(res.data.menu_access));
           setMenuAccess(res.data.menu_access);
         }
+        if (res.data.ui_design === 'liquid-glass' || res.data.ui_design === 'default') {
+          localStorage.setItem('app_ui_design', res.data.ui_design);
+          setUiDesign(res.data.ui_design);
+        }
       }
     } catch {
       // auth:expired handler handles invalid tokens automatically
@@ -278,10 +328,13 @@ function App() {
     }
   }, [isAuthenticated, refreshAuthProfile]);
 
-  const handleLogin = (token, username, role = 'master', perms = null, roleName = null, accessMap = null) => {
+  const handleLogin = (token, username, role = 'master', perms = null, roleName = null, accessMap = null, nextUiDesign = 'default') => {
     localStorage.setItem('auth_token', token);
     localStorage.setItem('auth_username', username);
     localStorage.setItem('auth_role', role);
+    const normalizedDesign = nextUiDesign === 'liquid-glass' ? 'liquid-glass' : 'default';
+    localStorage.setItem('app_ui_design', normalizedDesign);
+    setUiDesign(normalizedDesign);
     if (roleName) localStorage.setItem('auth_role_name', roleName);
     if (Array.isArray(perms)) {
       localStorage.setItem('auth_menu_permissions', JSON.stringify(perms));
@@ -499,7 +552,14 @@ function App() {
       case 'branches':
         return canAccess.cabang ? <BranchManagement /> : <Denied />;
       case 'settings':
-        return canAccess.settings ? <Settings currentRole={currentRole} /> : <Denied />;
+        return canAccess.settings ? (
+          <Settings
+            currentRole={currentRole}
+            uiDesign={uiDesign}
+            onChangeUiDesign={handleChangeUiDesign}
+            savingUiDesign={savingUiDesign}
+          />
+        ) : <Denied />;
       case 'dropdown-settings':
         return canAccess.dropdown_settings ? <DropdownSettings /> : <Denied />;
       case 'user-management':
@@ -972,7 +1032,7 @@ function App() {
         </ErrorBoundary>
       </main>
 
-      {/* Change Password Modal (Portal) */}
+      {/* Profile, Design Theme & Change Password Modal (Portal) */}
       {showProfileModal && createPortal(
         <div
           className="modal-overlay"
@@ -983,7 +1043,7 @@ function App() {
             className="modal-content"
             onClick={e => e.stopPropagation()}
             style={{
-              width: '100%', maxWidth: '400px', padding: 0,
+              width: '100%', maxWidth: '460px', padding: 0,
               background: 'var(--bg-surface-opaque)',
               border: '1px solid var(--border-color)', borderRadius: '20px',
               boxShadow: '0 24px 60px rgba(0,0,0,0.45)',
@@ -991,7 +1051,7 @@ function App() {
             }}
           >
             <div style={{ padding: '20px 24px', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h2 style={{ margin: 0, fontSize: '18px', color: 'var(--text-primary)' }}>Ganti Password</h2>
+              <h2 style={{ margin: 0, fontSize: '18px', color: 'var(--text-primary)' }}>Akun & Tema Desain</h2>
               <button
                 type="button"
                 onClick={() => setShowProfileModal(false)}
@@ -1000,7 +1060,22 @@ function App() {
               >×</button>
             </div>
 
-            <form onSubmit={handleChangePassword} style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            <div style={{ padding: '20px 24px', borderBottom: '1px solid var(--border-color)' }}>
+              <div style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-secondary)', marginBottom: '10px' }}>
+                Tema Desain Antarmuka
+              </div>
+              <DesignThemeSelector
+                uiDesign={uiDesign}
+                onChangeUiDesign={handleChangeUiDesign}
+                saving={savingUiDesign}
+                compact
+              />
+            </div>
+
+            <form onSubmit={handleChangePassword} style={{ padding: '20px 24px 24px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              <div style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-secondary)' }}>
+                Ganti Password
+              </div>
               {pwError && <div style={{ background: 'var(--color-danger-bg)', color: 'var(--color-danger)', padding: '10px 12px', borderRadius: '8px', fontSize: '13px', border: '1px solid rgba(239,68,68,0.3)' }}>{pwError}</div>}
               {pwSuccess && <div style={{ background: 'var(--color-success-bg)', color: 'var(--color-success)', padding: '10px 12px', borderRadius: '8px', fontSize: '13px', border: '1px solid rgba(16,185,129,0.3)' }}>{pwSuccess}</div>}
 
